@@ -1,0 +1,76 @@
+# AgentSync Studio
+
+**AgentSync Studio 是一个可自行部署的 AI 编程协作工具。** 它把任务要求、代码仓库、AI 助手的执行记录和验收结果放在同一处。个人开发者换个对话就能接着做，团队换人接手时也能查到上次改了什么、验证了什么、还差哪一步。
+
+[下载 Windows 客户端和后端](https://github.com/oldliufirst/AgentSync-Studio/releases/latest) · [快速开始](#快速开始) · [MIT 开源许可](LICENSE)
+
+## 用它能做什么
+
+| 场景 | 功能 |
+| --- | --- |
+| 分配开发任务 | 拆分任务，指定负责人、优先级、执行目录和验收要求，集中查看进度与讨论。 |
+| 让 AI 接手任务 | 一键接入项目后，在支持插件的 Agent 中用 `@任务编号` 或 `@任务名称` 选中任务，读取最新要求和项目规范。 |
+| 保存进度与交接 | 按阶段记录工作总结、验证结果和后续计划。新对话或新负责人可以从已有记录继续。 |
+| 管理代码和权限 | 对接 Git、SVN 和 Perforce（P4），按项目、版本库和目录分配权限，控制哪些成员可以访问和提交代码。 |
+| 审查与验收 | 查看阶段成果和变更记录，按任务设置是否自动提交版本，由团队成员确认验收结果。 |
+
+### 示例　让 AI 继续昨天的任务
+
+在桌面端创建「渲染优化」任务，填写目标帧率和允许修改的目录。负责人完成一键项目接入后，在 Agent 对话里粘贴从任务详情复制的 @指令，再写明本次目标。
+
+> @DEMO-001 继续渲染优化。先检查上次的测试结果，再定位帧率下降的原因，完成后记录修改和验证结果。
+
+也可以输入 `@渲染优化`。遇到同名任务时，用任务详情顶部的短 ID 指定具体任务。阶段记录与代码提交分开管理，记录进度不会默认提交代码。
+
+## 快速开始
+
+Windows x64 客户端用于管理项目、账号和任务。Node.js 后端提供 API、MCP 和数据存储，可运行在本机或可信局域网内的独立电脑上。
+
+从 [GitHub Releases](https://github.com/oldliufirst/AgentSync-Studio/releases) 下载后端 ZIP 和 Windows x64 安装包，核对 SHA256SUMS.txt。将 ZIP 完整解压至可写目录，无需运行 npm install。
+
+## 启动后端
+
+需要 Node.js 24 或以上版本。在后端解压目录或仓库根目录运行以下命令，保持终端打开。
+
+~~~powershell
+npm start
+~~~
+
+也可以直接运行 node server.mjs 或双击 Start Backend.cmd。默认监听 127.0.0.1:4310。按 Ctrl+C 停止后端。关闭客户端不会停止后端。
+
+~~~powershell
+Invoke-RestMethod http://127.0.0.1:4310/api/health
+~~~
+
+返回 ok 为 true 表示后端就绪。浏览器访问根路径返回 404 是预期行为。数据库和附件位于本机 data 目录，升级前请备份。仓库中没有用户数据。
+
+首次初始化空数据库时，管理员账号为 `admin`。随机密码只在启动终端的 `Initial password` 行显示一次，请安全保存并在登录后修改。不要分享终端截图或记录首次启动日志。自动部署时可通过密钥管理工具向启动进程注入 `AGENTSYNC_ADMIN_PASSWORD`（8–128 位），此时不会打印密码。已有数据库不会重设密码。服务仅供本机和可信局域网使用。
+
+## 桌面客户端
+
+管理员登录后自动进入管理后台，项目管理员和普通成员进入项目工作台。使用维护者发布的 Windows x64 安装包，安装后打开 AgentSync.exe。默认连接本机服务，其他电脑可在登录页选择“更换服务器”。团队模式由后端管理员单独运行 npm run start:lan，不能与本机模式同时占用同一个端口。
+
+本地构建需要 Windows x64、.NET Framework 4.x 编译器、Node.js 24 和 desktop/vendor 中的 WebView2 依赖。
+
+~~~powershell
+npm run build:desktop
+~~~
+
+安装包和 SHA256 回执生成在 artifacts/desktop-0.0.1/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
+
+## 目录与验证
+
+- server.mjs 和 lib/ 提供服务、权限校验及任务逻辑。
+- desktop/ 和 public/ 是 EXE 外壳与内嵌界面源码。WebView2 在 EXE 内加载资源。
+- agent-plugin/ 和 client/ 包含项目技能、本机连接和 MCP 面板。
+- [桌面接入](docs/桌面EXE接入说明.md) · [插件指南](docs/AgentSync插件使用指南.html) · [仓库集成](docs/repository-hooks.md)
+
+## 发布
+
+从 Git 工作区执行 npm run build:backend 和 npm run build:desktop，产物位于 artifacts。每次发布递增版本号，使用对应的 Git 标签。不要上传 data、个人项目、令牌、日志、备份或测试配置。旧内部预览版版本号可能较高，请先备份并在独立目录验证，安装程序会阻止覆盖降级。
+
+## 许可
+
+本项目采用 [MIT 许可证](LICENSE)，允许个人和企业免费使用、修改、分发、闭源集成及商业销售。复制或分发软件或其重要部分时，请保留版权和许可声明。
+
+第三方组件仍适用[各自的许可](THIRD_PARTY_NOTICES.md)。

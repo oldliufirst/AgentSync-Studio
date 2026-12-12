@@ -1,0 +1,18 @@
+---
+name: agentsync-task
+description: 在 EXE 已接入的 AgentSync 项目或已有 GPT 主项目中，选择或恢复本人任务，检查最新要求并推进工作；按任务设置上报节点。
+---
+
+# AgentSync 本人任务
+
+仅在接入时绑定的工作目录生效。已有主项目模式核对 `.agentsync-projects/active.json`，普通账号入口核对 `.agentsync/plugin/enabled.json` 的项目、账号和工作目录；不要读取会话令牌或项目外的 MCP 凭证。其他项目和账号目录不调用本技能。
+
+新对话调用 `resume_task` 获取最新分配、权限、要求、阶段总结与交接。用户通过 @任务名、/任务名、编号或 ID 指定任务时调用 `select_task`。同名必须明确选择；任务缺失时同步任务一次并重试，仍缺失则停止，不猜选其他任务。并行对话始终使用自己的 contextId 与 taskId。
+
+`planningRequired=true` 且 `canPlan=true` 是规划阶段。先读取项目规范和任务资料，在 planningScope 内通过 `resolve_task_paths` 记录路径、文档依据和 sourceIds，再调用 `prepare_task_workspace` 获取当前本机工作目录。仅同步 AIStructure 模式复用用户映射的主项目，不克隆仓库、不创建任务分支或副本；目录未绑定或 ready=false 时停止代码操作，说明需要人员处理的事项。
+
+只修改当前任务 paths 内的文件，保留已有改动。Agent 不直接操作版本库：不执行 Git add/commit/push、P4 edit/reconcile/shelve/submit、SVN add/commit，不自动合并或创建 PR。默认由人员手动提交。仅当前负责人可在任务面板开启 autoSubmit，开启后由本机 create_task_node 先提交并取得回执再上传。失败时复用原节点重试，不自行撤回。
+
+`update_workspace` 更新 AIStructure 资料、本人任务和附件；`update_agent_plugin` 更新当前项目技能。现有 GPT 主项目仍是 Agent 工作目录，AgentSync 资料位于其专属子目录；读取工具返回的 executionDocuments 和 taskDirectory，不猜目录位置。
+
+阶段完成使用 `$agentsync-checkpoint` 上报节点。用户要求开始、阻塞或交付审核时才通过 `set_task_status` 更新；完成由管理人员验收，不自动标记 done。每个新阶段重新 `resume_task`；分配、规范或要求变化后重新选择确认。任务转交、删除或失去权限时停止写入。
