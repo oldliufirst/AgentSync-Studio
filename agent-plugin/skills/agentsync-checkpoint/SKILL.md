@@ -1,6 +1,6 @@
 ---
 name: agentsync-checkpoint
-description: 在已接入项目的阶段工作完成时创建节点；负责人开启自动提交后，MCP 先提交 P4/Git/SVN 再上传节点与版本回执。
+description: Report a checkpoint with the task’s configured commit policy. 在已接入项目的阶段工作完成时创建节点；负责人开启自动提交后，MCP 先提交 P4/Git/SVN 再上传节点与版本回执。
 ---
 
 # 阶段总结与节点上报
@@ -21,3 +21,11 @@ AI 进度与辅助 MD 保存在本人账号 `AIStructure/ai-documents/任务ID/`
 先读取任务 autoSubmit 设置。开关只由当前负责人在任务面板控制，Agent 不得修改。开启后，create_task_node 会核验权限、冻结明确文件、提交版本，成功取得 P4 Changelist / Git commit / SVN revision 后，才上报节点与回执。关闭时只上报总结和附件，版本由人员手动提交。不要另外执行版本命令、合并或创建 PR。检查真实结果，不把节点成功说成任务已验收。
 
 检查 uploaded、backendState 和版本回执。版本提交失败时节点留在本机，使用原 nodeId 调用 retry_task_node，不重复创建或提交。删除节点时，负责人或有版本库权限的项目管理员可在 EXE 选择先反向提交；该操作只由人员在删除面板发起，Agent 不得自动执行。原始历史保留，撤回成功后才删除节点。后台删除的节点不得恢复；更新不批量上传历史草稿。
+
+## English
+
+Use only inside the account's connected project. Verify the project, path and account marker without reading credentials. Call `resume_task`, reselect if needed and stop unless the owner, permissions, assignment revision and task ID are clear. Write summaries in the user's language.
+
+Call local `create_task_node` with your contextId, taskId and a factual summary covering title, completed work, verification, blockers and next steps. Identify changed files and classify project deliverables separately from auxiliary notes. Keep code and assets in the authorized project directories. Never include full conversations, terminal logs, secrets or code in the summary.
+
+Read autoSubmit and never change it. Only local MCP may commit when enabled. Otherwise report the summary and attachments and leave commits to a person. Check uploaded, backendState and the receipt. Use `retry_task_node` with the original nodeId after failure. Never duplicate or reverse a commit, merge, open a PR, restore deleted checkpoints or bulk upload drafts. Reporting a checkpoint does not mean the task was accepted.

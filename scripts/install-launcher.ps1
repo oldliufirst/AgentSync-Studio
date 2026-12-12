@@ -1,14 +1,15 @@
 param([string]$ServerUrl = 'http://127.0.0.1:4310', [switch]$Remove,[string]$ProtocolName='agentsync')
+$studioChinese = if ($env:AGENTSYNC_LANG) { $env:AGENTSYNC_LANG -like 'zh*' } else { (Get-UICulture).TwoLetterISOLanguageName -eq 'zh' }
 $ErrorActionPreference = 'Stop'
 if($ProtocolName -ne 'agentsync' -and $ProtocolName -notmatch '^agentsync-test-[a-f0-9-]{36}$'){throw 'Invalid protocol name'}
 $protocolKey = 'HKCU:\Software\Classes\'+$ProtocolName
 if ($Remove) {
     if (Test-Path -LiteralPath $protocolKey) { Remove-Item -LiteralPath $protocolKey -Recurse }
-    Write-Host '已移除当前 Windows 账号的 AgentSync 启动协议；本机配置与项目文件保留。'
+    Write-Host $(if ($studioChinese) { '已移除当前 Windows 账号的 AgentSync 启动协议；本机配置与项目文件保留。' } else { "AgentSync protocol removed for this user. Projects and local settings are preserved." })
     exit 0
 }
 $serverUri = [Uri]$ServerUrl
-if (-not $serverUri.IsAbsoluteUri -or $serverUri.Scheme -notin @('http','https')) { throw 'ServerUrl 必须是 HTTP(S) 地址' }
+if (-not $serverUri.IsAbsoluteUri -or $serverUri.Scheme -notin @('http','https')) { throw $(if ($studioChinese) { 'ServerUrl 必须是 HTTP(S) 地址' } else { "ServerUrl must be an HTTP(S) URL" }) }
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $bridgeFile = Join-Path $projectRoot 'bridge.mjs'
 $nodePath = Join-Path $projectRoot 'node.exe'
@@ -73,8 +74,8 @@ New-ItemProperty -LiteralPath $protocolKey -Name 'URL Protocol' -Value '' -Prope
 Set-Item -LiteralPath "$protocolKey\shell\open\command" -Value ('"' + $scriptHost + '" "' + $wrapperFile + '" "%1"')
 $studioUninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\AgentSyncClient'+$(if($ProtocolName -eq 'agentsync'){''}else{'-'+$ProtocolName})
 New-Item -Path $studioUninstallKey -Force | Out-Null
-New-ItemProperty -LiteralPath $studioUninstallKey -Name 'DisplayName' -Value 'AgentSync 本机拉取工具' -PropertyType String -Force | Out-Null
+New-ItemProperty -LiteralPath $studioUninstallKey -Name 'DisplayName' -Value $(if ($studioChinese) { 'AgentSync 本机拉取工具' } else { "AgentSync local checkout tool" }) -PropertyType String -Force | Out-Null
 New-ItemProperty -LiteralPath $studioUninstallKey -Name 'InstallLocation' -Value $projectRoot -PropertyType String -Force | Out-Null
 New-ItemProperty -LiteralPath $studioUninstallKey -Name 'UninstallString' -Value ('"' + (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') + '" -NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'uninstall-client.ps1') + '"') -PropertyType String -Force | Out-Null
-Write-Host "已为当前 Windows 账号安装网页启动器，已配对来源：$($configuration.allowedOrigins -join ', ')"
-Write-Host '在网页指定项目路径后点击“启动 AI 项目”。其他电脑需在各自本机运行此脚本。'
+Write-Host $(if ($studioChinese) { "已为当前 Windows 账号安装网页启动器，已配对来源：$($configuration.allowedOrigins -join ', ')" } else { "Launcher installed for the current Windows user. Allowed origins: $($configuration.allowedOrigins -join ', ')" })
+Write-Host $(if ($studioChinese) { '在网页指定项目路径后点击“启动 AI 项目”。其他电脑需在各自本机运行此脚本。' } else { "Choose the project folder and launch the agent. Run this script once on each computer." })

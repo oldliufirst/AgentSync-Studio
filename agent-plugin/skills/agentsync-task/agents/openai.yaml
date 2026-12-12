@@ -1,5 +1,5 @@
 interface:
-  display_name: "AgentSync 任务"
-  short_description: "选择或恢复本人任务，读取最新要求并推进进度"
+  display_name: "AgentSync Tasks · 任务"
+  short_description: "Resume your task and check current requirements · 选择或恢复本人任务，读取最新要求并推进进度"
   default_prompt: "使用 $agentsync-task 恢复当前任务并检查最新要求、权限和阶段总结。"
 

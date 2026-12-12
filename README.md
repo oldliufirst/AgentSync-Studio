@@ -1,5 +1,7 @@
 # AgentSync Studio
 
+**简体中文** · [English](README.en.md)
+
 **AgentSync Studio 是一个可自行部署的 AI 编程协作工具。** 它把任务要求、代码仓库、AI 助手的执行记录和验收结果放在同一处。个人开发者换个对话就能接着做，团队换人接手时也能查到上次改了什么、验证了什么、还差哪一步。
 
 [下载 Windows 客户端和后端](https://github.com/oldliufirst/AgentSync-Studio/releases/latest) · [快速开始](#快速开始) · [MIT 开源许可](LICENSE)
@@ -27,6 +29,12 @@
 Windows x64 客户端用于管理项目、账号和任务。Node.js 后端提供 API、MCP 和数据存储，可运行在本机或可信局域网内的独立电脑上。
 
 从 [GitHub Releases](https://github.com/oldliufirst/AgentSync-Studio/releases) 下载后端 ZIP 和 Windows x64 安装包，核对 SHA256SUMS.txt。将 ZIP 完整解压至可写目录，无需运行 npm install。
+
+## 切换语言
+
+安装程序、登录页和工作台侧栏都可以选择 **简体中文** 或 **English**。切换前请保存编辑内容，客户端会记住本机选择。Agent 项目面板也可单独切换语言。项目名称、任务正文、资料和文件路径保留原文。
+
+后端终端默认跟随系统语言。在 PowerShell 中先运行 `$env:AGENTSYNC_LANG='en'` 或 `$env:AGENTSYNC_LANG='zh-CN'`，再启动后端即可指定语言。API 请求可通过 `Accept-Language` 指定语言。
 
 ## 启动后端
 
@@ -56,7 +64,7 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 npm run build:desktop
 ~~~
 
-安装包和 SHA256 回执生成在 artifacts/desktop-0.0.1/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
+安装包和 SHA256 回执生成在 artifacts/desktop-0.0.2/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
 
 ## 目录与验证
 

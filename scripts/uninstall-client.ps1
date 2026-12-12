@@ -1,4 +1,5 @@
 param([int]$WaitPid = 0,[string]$ServerUrl = '',[string]$FeedbackToken = '',[switch]$KeepConfig,[string]$ProtocolName = 'agentsync')
+$studioChinese = if ($env:AGENTSYNC_LANG) { $env:AGENTSYNC_LANG -like 'zh*' } else { (Get-UICulture).TwoLetterISOLanguageName -eq 'zh' }
 $ErrorActionPreference = 'Stop'
 if ($ProtocolName -ne 'agentsync' -and $ProtocolName -notmatch '^agentsync-test-[a-f0-9-]{36}$') { throw 'Invalid protocol name' }
 $studioInstall = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'AgentSyncClient'))
@@ -39,8 +40,8 @@ try {
  if (Test-Path -LiteralPath $studioUninstallKey) { if ((Get-ItemProperty -LiteralPath $studioUninstallKey).InstallLocation -eq $studioInstall) { Remove-Item -LiteralPath $studioUninstallKey -Recurse -Force } }
  if (Test-Path -LiteralPath $studioInstall) { Remove-Item -LiteralPath $studioInstall -Recurse -Force }
  if (-not $KeepConfig -and (Test-Path -LiteralPath $studioSettings)) { Remove-Item -LiteralPath $studioSettings -Recurse -Force }
- $studioResult = @{status='uninstalled';message='本机启动组件、专用 Node 运行环境和协议注册已卸载；项目文件及未提交节点保留。'}
-} catch { $studioResult = @{status='blocked';message=('卸载未完成：'+$_.Exception.Message)} }
+ $studioResult = @{status='uninstalled';message=$(if ($studioChinese) { '本机启动组件、专用 Node 运行环境和协议注册已卸载；项目文件及未提交节点保留。' } else { "Launcher, runtime and protocol removed. Project files and pending checkpoints are preserved." })}
+} catch { $studioResult = @{status='blocked';message=($(if ($studioChinese) { '卸载未完成：' } else { "Uninstall incomplete: " })+$_.Exception.Message)} }
 if ($ServerUrl -and $FeedbackToken) { try { Invoke-RestMethod -Uri ($ServerUrl.TrimEnd('/')+'/api/bridge/client-action-result') -Method Post -Headers @{Authorization=('Bearer '+$FeedbackToken)} -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes(($studioResult | ConvertTo-Json))) | Out-Null } catch {} }
 Write-Output $studioResult.message
 if ($PSCommandPath -and $PSCommandPath.StartsWith([IO.Path]::GetTempPath(),[StringComparison]::OrdinalIgnoreCase) -and (Split-Path -Leaf $PSCommandPath) -match '^agentsync-uninstall-[a-f0-9-]+\.ps1$') { Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue }

@@ -1,4 +1,4 @@
-# AgentSync Studio Windows 桌面版 0.0.1
+# AgentSync Studio Windows 桌面版 0.0.2
 
 0.0.1 修复“目录中可见但客户端未安装”的接入状态：一键接入会通过 ChatGPT 附带的 Codex 程序安装本机插件缓存，目录条目指向 EXE 当前生成的插件包，项目配置启用插件，用户层保持关闭以隔离账号。项目 MCP 仍随工作目录加载，其他工作区不会连接。安装失败明确报告原因，不把文件写入成功当作客户端安装成功。打开工作区优先使用 `codex app <目录>`，显式配置的集成版 ChatGPT 程序继续优先；交互窗口正常显示。
 
@@ -8,7 +8,7 @@ EXE 改回 WebView2 内嵌完整网页，页面 HTML、CSS、JS 随安装包分�
 
 ## 接入已有 GPT 项目（推荐）
 
-1. 运行 `AgentSyncSetup-0.0.1-win-x64.exe`，登录服务器。
+1. 运行 `AgentSyncSetup-0.0.2-win-x64.exe`，登录服务器。
 2. 点击顶部“一键项目接入”，选择平台项目和已有主项目目录。
 3. 默认勾选“仅同步 AIStructure（不拉取版本库）”。此模式不需要 Git、P4、SVN 命令行或仓库在线。
 4. 如需在主项目代码中执行仓库任务，选择该主项目对应的平台版本库；不映射时仅处理协作资料与非仓库任务。多个代码仓库应分别使用其真实工作目录，不将不相关仓库映射到同一目录。
@@ -53,4 +53,4 @@ EXE 内置专用 Node 与 MCP 模块，按当前用户解包并验证哈希；�
 
 ## 构建
 
-在 Windows x64 源码根目录运行 `npm run build:desktop`，安装程序和哈希回执生成在 `artifacts/desktop-0.0.1/`。
+在 Windows x64 源码根目录运行 `npm run build:desktop`，安装程序和哈希回执生成在 `artifacts/desktop-0.0.2/`。

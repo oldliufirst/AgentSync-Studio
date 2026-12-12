@@ -1,3 +1,4 @@
+import {language,systemText,terminalText} from './lib/locale.mjs';
 import http from 'node:http';
 import {readDesktopRelease} from './lib/desktop-release.mjs';
 import {prepareNodeReversal,completeNodeReversal} from './lib/node-reversals.mjs';
@@ -61,7 +62,7 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
   migrateWorkflowPolicies(state);
   db.exec('PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS app_state (id INTEGER PRIMARY KEY CHECK(id=1), json TEXT NOT NULL)');
   state.mcpTokens = (state.mcpTokens||[]).filter(key=>!key.revokedAt);
-  const documentsFor=(p,uid)=>projectDocuments({...p,repositories:readableRepositories(p,state.users.find(user=>user.id===uid))},[...state.users,...Object.values(state.historicalPeople||{})],uid);
+  const documentsFor=(p,uid,locale)=>projectDocuments({...p,repositories:readableRepositories(p,state.users.find(user=>user.id===uid))},[...state.users,...Object.values(state.historicalPeople||{})],uid,locale);
   const syncPayload=(p,uid,scope='all')=>({...workspaceDocuments(documentsFor(p,uid),scope),syncScope:scope,syncSnapshot:{projectId:p.id,accountId:uid,scope},...(['all','tasks'].includes(scope)?{taskSnapshot:{projectId:p.id,accountId:uid,retainedTaskIds:accountTasks(p,uid).map(task=>task.id)},nodeSync:nodeSyncPayload(p,uid)}:{}),projectFiles:['all','materials'].includes(scope)?projectFileEntries(p):[],toolFiles:['all','tools'].includes(scope)?toolFileEntries(p):[],taskFiles:['all','tasks'].includes(scope)?taskFileEntries(p,uid):[],deliveryFiles:['all','tasks','deliveries'].includes(scope)?deliveryFiles(p,uid):[]});
   const cleanFiles=plan=>cleanPurgedFiles(state,plan,uploadDir,dbPath===':memory:'?null:join(dirname(dbPath),'projects'));
   const saveProjectUpload=(req,project,user,name,maximum,options={},reservation={})=>{
@@ -233,7 +234,10 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
     for await(const chunk of req) { length+=chunk.length; if(length>3*1024*1024) fail('请求不能超过 3 MB',413); chunks.push(chunk); }
     try{const parsed=JSON.parse(Buffer.concat(chunks).toString()||'{}');if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))fail('请求体必须是 JSON 对象');return parsed;}catch{fail('无效 JSON 对象');}
   }
-  function json(res,status,data,headers={}) { res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers}); res.end(JSON.stringify(data)); }
+  function json(res,status,data,headers={}) {
+    const locale=language(res.req?.headers['accept-language']);
+    if(typeof data?.error==='string')data={...data,error:systemText(data.error,locale)};
+    res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers}); res.end(JSON.stringify(data)); }
   function sendDeliveryFile(res,file){
     if(file.blobId){sendUpload(res,uploadDir,file);return;}
     if(!file.data)fail('交接附件不存在',404);const bytes=Buffer.from(file.data,'base64');res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':bytes.length,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`,'Cache-Control':'no-store'});res.end(bytes);
@@ -771,7 +775,7 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         const discussion=p.discussions.find(item=>item.id===route[4]);if(!discussion)fail('讨论不存在',404);if(!admin&&discussion.authorId!==user.id)fail('只有作者或项目管理员可以删除讨论',403);
         p.discussions=p.discussions.filter(item=>item!==discussion);event(p,user.id,'讨论删除',discussion.taskId?'任务讨论':'项目讨论',discussion.taskId);persist();json(res,200,{ok:true});return;
       }
-      if(req.method==='GET'&&route[3]==='documents') {json(res,200,{files:documentsFor(p,user.id)});return;}
+      if(req.method==='GET'&&route[3]==='documents') {json(res,200,{files:documentsFor(p,user.id,language(req.headers['accept-language']))});return;}
       if(req.method==='PATCH'&&route[3]==='account-types'&&route.length===5){
         if(!admin)fail('需要项目管理员权限',403);
         const type=route[4];if(!accountTypes.includes(type))fail('账号类型不存在',404);
@@ -929,8 +933,10 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         res.writeHead(200,{'Content-Type':'application/octet-stream','Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(resource.name)}`,'Cache-Control':'no-store'});res.end(Buffer.from(resource.data,'base64'));return;
       }
       if(req.method==='GET'&&route[5]==='export') {
-        const author=uid=>state.users.find(u=>u.id===uid)?.name||state.historicalPeople?.[uid]?.name||uid||'未分配';
-        const md=`# ${p.code}-${t.number} ${t.title}\n\n负责人：${author(t.ownerId)}\n状态：${t.status}\n路径：${t.paths.join(', ')}\n\n${t.description}\n\n## 输入资料\n${t.resources.map(r=>`- ${r.name}（${author(r.authorId)}）\n${r.content||'附件请在网页下载'}`).join('\n')}\n\n## 产出成果\n${t.outputs.map(o=>`- ${o.name}：${o.path} @ ${o.revision}；原作者 ${author(o.authorId)}`).join('\n')}\n\n## 步骤总结\n${t.reports.map(r=>`### ${r.at} · ${author(r.authorId)}\n${r.markdown}`).join('\n\n')}\n\n## 交接\n${t.handoffs.map(h=>h.markdown).join('\n\n')}`;
+        const en=language(url.searchParams.get('lang')||req.headers['accept-language'])==='en';
+        const label=(zh,english)=>en?english:zh;
+        const author=uid=>state.users.find(u=>u.id===uid)?.name||state.historicalPeople?.[uid]?.name||uid||label('未分配','Unassigned');
+        const md=`# ${p.code}-${t.number} ${t.title}\n\n${label('负责人：','Assignee: ')}${author(t.ownerId)}\n${label('状态：','Status: ')}${t.status}\n${label('路径：','Paths: ')}${t.paths.join(', ')}\n\n${t.description}\n\n## ${label('输入资料','Inputs')}\n${t.resources.map(r=>`- ${r.name}（${author(r.authorId)}）\n${r.content||label('附件请在网页下载','Download attachments in the desktop app')}`).join('\n')}\n\n## ${label('产出成果','Deliverables')}\n${t.outputs.map(o=>`- ${o.name}：${o.path} @ ${o.revision}；${label('原作者','Author')} ${author(o.authorId)}`).join('\n')}\n\n## ${label('步骤总结','Progress reports')}\n${t.reports.map(r=>`### ${r.at} · ${author(r.authorId)}\n${r.markdown}`).join('\n\n')}\n\n## ${label('交接','Handoffs')}\n${t.handoffs.map(h=>h.markdown).join('\n\n')}`;
         res.writeHead(200,{'Content-Type':'text/markdown; charset=utf-8','Content-Disposition':`attachment; filename="${p.code}-${t.number}.md"`,'Cache-Control':'no-store'});res.end(md);return;
       }
       if(req.method==='PATCH'&&route.length===5) {
@@ -996,21 +1002,21 @@ export function bootstrapOptions(){
   const initialPassword=process.env.AGENTSYNC_ADMIN_PASSWORD;
   delete process.env.AGENTSYNC_ADMIN_PASSWORD;
   return {initialPassword,onBootstrap:({username,password})=>{
-    console.log('首次初始化管理员账号 '+username+'，随机密码仅显示本次，请妥善保存并登录后修改。');
+    console.log(terminalText('首次初始化管理员账号 '+username+'，随机密码仅显示本次，请妥善保存并登录后修改。','Administrator: '+username+'. Save this one-time password and change it after signing in.'));
     console.log('Initial password: '+password);
   }};
 }
 if(process.argv[1]&&fileURLToPath(import.meta.url)===resolve(process.argv[1])) {
   const port=Number(process.env.PORT||4310),host=process.env.HOST||'127.0.0.1';
-  if(!Number.isInteger(port)||port<1||port>65535)throw Error('PORT 必须为 1–65535');
+  if(!Number.isInteger(port)||port<1||port>65535)throw Error(terminalText('PORT 必须为 1–65535','PORT must be between 1 and 65535'));
   const app=createApp(bootstrapOptions());
   app.server.once('error',async error=>{
-    console.error(error.code==='EADDRINUSE'?'端口已占用，请先确认现有后端是否正在运行。':error.message);
+    console.error(error.code==='EADDRINUSE'?terminalText('端口已占用，请先确认现有后端是否正在运行。','Port in use. Check whether the server is already running.'):error.message);
     await app.close();process.exitCode=1;
   });
   app.server.listen(port,host,()=>{
     console.log('AgentSync Studio API '+clientVersion+'  http://'+host+':'+port+'/api/health');
-    console.log('请单独启动 AgentSync.exe。按 Ctrl+C 停止后端。');
+    console.log(terminalText('请单独启动 AgentSync.exe。按 Ctrl+C 停止后端。','Open AgentSync.exe separately. Press Ctrl+C to stop the server.'));
   });
   let closing=false;
   const stop=async()=>{if(closing)return;closing=true;await app.close();};

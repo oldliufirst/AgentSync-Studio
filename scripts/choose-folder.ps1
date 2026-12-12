@@ -47,8 +47,9 @@ public static class AgentSyncFolderPicker {
             dialog = (IFileDialog)new FileOpenDialog();
             uint options; dialog.GetOptions(out options);
             dialog.SetOptions(options | 0x20u | 0x40u | 0x8u | 0x800u | 0x02000000u);
-            dialog.SetTitle("AgentSync - 选择本机项目文件夹");
-            dialog.SetOkButtonLabel("选择文件夹");
+            bool chinese = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh";
+            dialog.SetTitle(chinese ? "AgentSync - 选择本机项目文件夹" : "AgentSync - Select project folder");
+            dialog.SetOkButtonLabel(chinese ? "选择文件夹" : "Select folder");
             int result = dialog.Show(IntPtr.Zero);
             if (result == unchecked((int)0x800704C7)) return null;
             Marshal.ThrowExceptionForHR(result);

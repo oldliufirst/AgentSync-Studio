@@ -1446,3 +1446,14 @@ progress.progress::-webkit-progress-value { background:#6b81ef; border-radius:10
 .task-code-label{color:#45546b;font-weight:600}
 .task-code-value{font:700 15px/1.4 Consolas,monospace;letter-spacing:.04em;color:#2943c3;background:#eef2ff;border:1px solid #dbe3ff;border-radius:6px;padding:3px 8px;overflow-wrap:anywhere}
 .task-code-line .btn{min-height:28px;padding:4px 9px;color:#334dc9}
+
+.login-box .language-switch{float:right;margin:0 0 12px 12px}
+.sidebar .language-switch{display:block;margin:10px 12px;color:#d6e1ff;background:#203050;border:1px solid #415372}
+html:lang(en) .login-art h1{font-size:clamp(31px,3.45vw,56px);line-height:1.16}
+html:lang(en) .login-box h2{font-size:24px}
+html:lang(en) .btn{white-space:normal;line-height:1.3;min-height:34px;height:auto;padding-block:8px}
+html:lang(en) .top-actions,html:lang(en) .tabs{flex-wrap:wrap}
+html:lang(en) .topbar{min-height:68px;height:auto;padding-block:10px;flex-wrap:wrap;gap:8px}
+html:lang(en) .nav-item{height:auto;min-height:42px;white-space:normal;text-align:left}
+html:lang(en) .workspace :is(th,td,label,h2,h3,h4,.muted,.badge){overflow-wrap:anywhere}
+@media(max-width:850px){.sidebar .language-switch{margin:6px auto;padding:5px;font-size:11px}}

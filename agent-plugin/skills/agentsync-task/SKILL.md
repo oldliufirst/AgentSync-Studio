@@ -1,6 +1,6 @@
 ---
 name: agentsync-task
-description: 在 EXE 已接入的 AgentSync 项目或已有 GPT 主项目中，选择或恢复本人任务，检查最新要求并推进工作；按任务设置上报节点。
+description: Select or resume an assigned task in a connected workspace. 在 EXE 已接入的 AgentSync 项目或已有 GPT 主项目中，选择或恢复本人任务，检查最新要求并推进工作；按任务设置上报节点。
 ---
 
 # AgentSync 本人任务
@@ -16,3 +16,11 @@ description: 在 EXE 已接入的 AgentSync 项目或已有 GPT 主项目中，�
 `update_workspace` 更新 AIStructure 资料、本人任务和附件；`update_agent_plugin` 更新当前项目技能。现有 GPT 主项目仍是 Agent 工作目录，AgentSync 资料位于其专属子目录；读取工具返回的 executionDocuments 和 taskDirectory，不猜目录位置。
 
 阶段完成使用 `$agentsync-checkpoint` 上报节点。用户要求开始、阻塞或交付审核时才通过 `set_task_status` 更新；完成由管理人员验收，不自动标记 done。每个新阶段重新 `resume_task`；分配、规范或要求变化后重新选择确认。任务转交、删除或失去权限时停止写入。
+
+## English
+
+Use only in the bound project or its task folder. Verify the active project, account and path without reading credentials. Reply in the user's language. Run `resume_task` in each new conversation and before a new stage. Use `select_task` for @name, /name, a short code or a full ID. Resolve duplicates explicitly. Refresh once with `update_workspace` if missing, then stop if unresolved. Keep contextId and taskId separate across conversations.
+
+If planningRequired and canPlan are true, read requirements, document sources and planningScope. Call `resolve_task_paths` with supporting source IDs, then `prepare_task_workspace`. Follow executionDocuments and taskDirectory. In AIStructure-only mode reuse the mapped working tree. Never clone or create a branch there. Stop if not ready, reassigned, deleted or unauthorized. Preserve existing changes and stay inside the assigned paths.
+
+Do not directly run version-control write commands, merge or create pull requests. Only the assignee can enable autoSubmit in the UI. Report stages via the checkpoint skill. Update status only as requested and leave acceptance to reviewers. Use `update_agent_plugin` to refresh project skills.

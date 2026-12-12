@@ -1,4 +1,4 @@
 interface:
-  display_name: "AgentSync 阶段总结"
-  short_description: "上报阶段总结与后台附件，按任务设置提交版本，人员验收"
+  display_name: "AgentSync Checkpoints · 阶段总结"
+  short_description: "Report completed work and verification results · 上报阶段总结与后台附件，按任务设置提交版本，人员验收"
   default_prompt: "使用 $agentsync-checkpoint 为当前任务上报阶段总结和附件，保留文件清单，遵守负责人设置的按节点自动提交开关。"
