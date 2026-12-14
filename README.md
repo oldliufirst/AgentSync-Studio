@@ -54,6 +54,26 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 
 首次初始化空数据库时，管理员账号为 `admin`。随机密码只在启动终端的 `Initial password` 行显示一次，请安全保存并在登录后修改。不要分享终端截图或记录首次启动日志。自动部署时可通过密钥管理工具向启动进程注入 `AGENTSYNC_ADMIN_PASSWORD`（8–128 位），此时不会打印密码。已有数据库不会重设密码。服务仅供本机和可信局域网使用。
 
+## 更新服务端与团队客户端
+
+客户端只向当前连接的服务端检查更新。GitHub 发布新版后，管理员可以决定团队何时升级。请在服务端根目录用 PowerShell 7 运行以下命令。
+
+首次从 0.0.3 或更早版本升级，请先停服并备份 `data`。如果使用后端 ZIP，校验并解压 0.0.4 后端包，只把 `Update-Server.ps1` 复制到旧服务端根目录。如果使用 Git，确认工作区干净后运行 `git pull --ff-only origin refs/tags/v0.0.4`。然后在原目录运行 `./Update-Server.ps1 -Version 0.0.4`，补齐对应的桌面安装包。
+
+~~~powershell
+# 仅检查正式版，可在服务运行时执行
+./Update-Server.ps1 -Check
+
+# 停止服务并备份 data 后，更新至最新正式版
+./Update-Server.ps1
+~~~
+
+要统一到指定版本，可用 `./Update-Server.ps1 -Version 0.0.4` 代替第二条命令。自定义监听端口时加上 `-Port 端口号`，默认检查 4310。脚本会拒绝降级。
+
+- Git 源码部署要求工作区干净，按官方版本标签快进。解压包部署会先在 `artifacts/server-update-*/previous` 备份即将覆盖的文件。两种方式都保留 `data`。
+- 脚本校验 GitHub 正式版附件的 SHA256，将同版本 Windows 安装包放到服务端。版本已一致时也能补齐缺失的安装包。
+- 更新完成后，按原来的方式启动服务端，例如 `node server.mjs` 或 `node scripts/serve-team.mjs 局域网IPv4地址`。检查 `/api/health` 和 `/api/client/desktop-release` 的版本号是否一致。旧客户端重新打开「本机设置 → 工具与更新」，点击「在线更新」即可。
+
 ## 桌面客户端
 
 管理员登录后自动进入管理后台，项目管理员和普通成员进入项目工作台。使用维护者发布的 Windows x64 安装包，安装后打开 AgentSync.exe。默认连接本机服务，其他电脑可在登录页选择“更换服务器”。团队模式由后端管理员单独运行 npm run start:lan，不能与本机模式同时占用同一个端口。
@@ -64,7 +84,7 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 npm run build:desktop
 ~~~
 
-安装包和 SHA256 回执生成在 artifacts/desktop-0.0.3/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
+安装包和 SHA256 回执生成在 artifacts/desktop-0.0.4/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
 
 ## 目录与验证
 

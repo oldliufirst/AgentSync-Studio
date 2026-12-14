@@ -47,7 +47,25 @@ For an English server terminal, run `$env:AGENTSYNC_LANG='en'` in PowerShell bef
 
 Back up the data directory, including the database and attachments, before upgrading. For a trusted LAN, stop the local server first, run `npm run start:lan`, then choose **Change server** on the other computers. Do not expose the service to the public internet.
 
-For in-app updates, place the installer in `artifacts/desktop-0.0.3/AgentSyncSetup-0.0.3-win-x64.exe` under the server directory. Other APIs work without it. Older internal preview builds may have higher version numbers. The installer blocks downgrades.
+For in-app updates, place the installer in `artifacts/desktop-0.0.4/AgentSyncSetup-0.0.4-win-x64.exe` under the server directory. Other APIs work without it. Older internal preview builds may have higher version numbers. The installer blocks downgrades.
+
+### Update the server first
+
+Clients check the connected server. Publishing on GitHub alone does not prompt the team to update. In PowerShell 7, run these commands from the server root.
+
+For the first upgrade from 0.0.3 or earlier, stop the server and back up `data`. For ZIP installations, verify and extract the 0.0.4 backend ZIP and copy only `Update-Server.ps1` into the existing server root. For a clean Git checkout, run `git pull --ff-only origin refs/tags/v0.0.4`. Then run `./Update-Server.ps1 -Version 0.0.4` in the original directory to complete the upgrade and fetch the matching installer.
+
+```powershell
+# Check the latest stable release while the server is running
+./Update-Server.ps1 -Check
+
+# Stop the server and back up data before applying the update
+./Update-Server.ps1
+```
+
+Use `-Version 0.0.4` to select a release or `-Port 4310` to specify the listener to check. Downgrades are rejected. A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
+
+Restart in the usual local or LAN mode. Confirm that `/api/health` and `/api/client/desktop-release` report the same version. Older clients can then reopen the update panel in local settings and install the update.
 
 ## Build from source
 
