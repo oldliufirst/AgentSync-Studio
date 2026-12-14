@@ -47,7 +47,7 @@ For an English server terminal, run `$env:AGENTSYNC_LANG='en'` in PowerShell bef
 
 Back up the data directory, including the database and attachments, before upgrading. For a trusted LAN, stop the local server first, run `npm run start:lan`, then choose **Change server** on the other computers. Do not expose the service to the public internet.
 
-For in-app updates, place the installer in `artifacts/desktop-0.0.2/AgentSyncSetup-0.0.2-win-x64.exe` under the server directory. Other APIs work without it. Older internal preview builds may have higher version numbers. The installer blocks downgrades.
+For in-app updates, place the installer in `artifacts/desktop-0.0.3/AgentSyncSetup-0.0.3-win-x64.exe` under the server directory. Other APIs work without it. Older internal preview builds may have higher version numbers. The installer blocks downgrades.
 
 ## Build from source
 

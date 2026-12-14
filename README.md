@@ -64,7 +64,7 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 npm run build:desktop
 ~~~
 
-安装包和 SHA256 回执生成在 artifacts/desktop-0.0.2/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
+安装包和 SHA256 回执生成在 artifacts/desktop-0.0.3/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
 
 ## 目录与验证
 
