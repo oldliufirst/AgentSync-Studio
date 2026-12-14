@@ -1137,6 +1137,8 @@ dialog::backdrop {
   z-index:20;
   transition:.2s;
   pointer-events:none;
+  width:max-content;
+  overflow-wrap:anywhere;
   max-width:90vw
 }
 #toast.visible {

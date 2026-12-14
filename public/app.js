@@ -231,7 +231,20 @@ document.addEventListener('dragover',e=>{const form=e.target.closest('form[data-
 document.addEventListener('dragleave',e=>{const form=e.target.closest('form[data-form="output-images"],form[data-form="output"]');if(form&&!form.contains(e.relatedTarget))form.querySelector('[data-output-image-drop]').classList.remove('dragover');});
 document.addEventListener('drop',e=>{const form=e.target.closest('form[data-form="output-images"],form[data-form="output"]');if(!form)return;e.preventDefault();form.querySelector('[data-output-image-drop]').classList.remove('dragover');addOutputImages(form,Array.from(e.dataTransfer?.files||[]));});
 document.addEventListener('close',e=>{if(e.target.id==='modal'&&!e.target.open)clearOutputImages();},true);
-function openModal(title,subtitle,body,footer='',wide=false){clearOutputImages();const d=$('#modal');d.className=wide?'wide':'';$('#modal-content').innerHTML=`<div class="modal-head"><div><h2>${title}</h2><p>${subtitle}</p></div>${btn(icon('close'),'close-modal','','quiet sm')}</div>${body}${footer}`;if(!d.open)d.showModal();}
+// Keep the live region above the native backdrop and outside replaceable modal content.
+$('#modal').addEventListener('close',event=>{
+ if(!event.currentTarget.open)document.body.append($('#toast'));
+});
+function openModal(title,subtitle,body,footer='',wide=false){
+ clearOutputImages();
+ const d=$('#modal');
+ d.className=wide?'wide':'';
+ $('#modal-content').innerHTML=`<div class="modal-head"><div><h2>${title}</h2><p>${subtitle}</p></div>${btn(icon('close'),'close-modal','','quiet sm')}</div>${body}${footer}`;
+ if(!d.open){
+  d.append($('#toast'));
+  d.showModal();
+ }
+}
 function formModal(title,subtitle,formName,body,extra='',submit=uiText('保存')){openModal(title,subtitle,`<form data-form="${formName}" ${extra}><div class="modal-body">${body}<div class="form-error" id="form-error"></div></div><div class="modal-footer">${btn(uiText('取消'),'close-modal')}<button type="submit" class="btn primary">${submit}</button></div></form>`);}
 function taskAutoSubmitControl(task){
  const enabled=task.autoSubmit?.enabled===true&&task.autoSubmit.ownerId===task.ownerId;
