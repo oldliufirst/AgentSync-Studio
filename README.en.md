@@ -53,19 +53,21 @@ For in-app updates, place the installer in `artifacts/desktop-0.0.4/AgentSyncSet
 
 Clients check the connected server. Publishing on GitHub alone does not prompt the team to update. In PowerShell 7, run these commands from the server root.
 
-For the first upgrade from 0.0.3 or earlier, stop the server and back up `data`. For ZIP installations, verify and extract the 0.0.4 backend ZIP and copy only `Update-Server.ps1` into the existing server root. For a clean Git checkout, run `git pull --ff-only origin refs/tags/v0.0.4`. Then run `./Update-Server.ps1 -Version 0.0.4` in the original directory to complete the upgrade and fetch the matching installer.
+Back up `data` before upgrading. For the first upgrade, ZIP users can verify and copy the revised `Update-Server.ps1` from the 0.0.4 release into the existing server root. For a clean Git checkout, fast-forward to the revision listed on the release page. Run `./Update-Server.ps1 -Version 0.0.4` in the original directory. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
 
 ```powershell
 # Check the latest stable release while the server is running
 ./Update-Server.ps1 -Check
 
-# Stop the server and back up data before applying the update
+# Apply the update and restart a running Windows backend automatically
 ./Update-Server.ps1
 ```
 
 Use `-Version 0.0.4` to select a release or `-Port 4310` to specify the listener to check. Downgrades are rejected. A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
 
-Restart in the usual local or LAN mode. Confirm that `/api/health` and `/api/client/desktop-release` report the same version. Older clients can then reopen the update panel in local settings and install the update.
+On Windows the updater verifies the listener, project path and running version. After an update, or if the running version is stale, it restarts the server in the background in its original local or LAN mode and verifies both the service and the desktop installer. A synchronized server stays running. Allow for a brief interruption. See `data/deployment` for logs and the process ID.
+
+Stop the server manually on other platforms or if its identity cannot be verified, such as older versions started with a relative path and no process record. A stopped server stays stopped. Start it as usual, then reopen the update panel in local settings on older clients.
 
 ## Build from source
 

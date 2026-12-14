@@ -1006,6 +1006,21 @@ export function bootstrapOptions(){
     console.log('Initial password: '+password);
   }};
 }
+// A local request file lets the updater drain requests and close SQLite without a network shutdown API.
+export function watchServerUpdate(port,stop){
+  const dir=join(root,'data','deployment'),token=randomBytes(16).toString('hex');
+  mkdirSync(dir,{recursive:true});
+  const record={pid:process.pid,token,language:process.env.AGENTSYNC_LANG,autoReport:process.env.AGENTSYNC_NODE_AUTO_REPORT};
+  writeFileSync(join(dir,'server-'+port+'.json'),JSON.stringify(record),{mode:0o600});
+  const request=join(dir,'restart-'+port+'.txt');
+  const timer=setInterval(()=>{
+    if(!existsSync(request))return;
+    try{if(readFileSync(request,'utf8').trim()!==token)return;}catch{return;}
+    clearInterval(timer);
+    stop();
+  },1000);
+  timer.unref();
+}
 if(process.argv[1]&&fileURLToPath(import.meta.url)===resolve(process.argv[1])) {
   const port=Number(process.env.PORT||4310),host=process.env.HOST||'127.0.0.1';
   if(!Number.isInteger(port)||port<1||port>65535)throw Error(terminalText('PORT 必须为 1–65535','PORT must be between 1 and 65535'));
@@ -1015,6 +1030,7 @@ if(process.argv[1]&&fileURLToPath(import.meta.url)===resolve(process.argv[1])) {
     await app.close();process.exitCode=1;
   });
   app.server.listen(port,host,()=>{
+    watchServerUpdate(port,stop);
     console.log('AgentSync Studio API '+clientVersion+'  http://'+host+':'+port+'/api/health');
     console.log(terminalText('请单独启动 AgentSync.exe。按 Ctrl+C 停止后端。','Open AgentSync.exe separately. Press Ctrl+C to stop the server.'));
   });

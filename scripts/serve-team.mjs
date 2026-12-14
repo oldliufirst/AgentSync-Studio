@@ -5,7 +5,7 @@ import {once} from 'node:events';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isPrivateAddress} from '../lib/network.mjs';
-import {createApp,bootstrapOptions} from '../server.mjs';
+import {createApp,bootstrapOptions,watchServerUpdate} from '../server.mjs';
 
 const number=ip=>ip.split('.').reduce((n,b)=>(n<<8)+Number(b),0);
 export async function startTeam(nic,port=4310,options={}){
@@ -38,7 +38,9 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   const service=await startTeam(nic,4310,bootstrapOptions());
   console.log(terminalText('本机 http://127.0.0.1:4310/   团队 http://','Local http://127.0.0.1:4310/   Team http://')+nic.address+':4310/');
   console.log(terminalText('其他电脑首次使用请在登录页点击更换服务器，填入团队地址。按 Ctrl+C 停止服务。','On other computers select Change server and enter the team URL. Press Ctrl+C to stop.'));
-  process.once('SIGINT',()=>service.close());
+  const stop=()=>service.close();
+  watchServerUpdate(service.port,stop);
+  process.once('SIGINT',stop);
  }catch(error){
   if(error.code!=='EADDRINUSE')throw error;
   console.error(terminalText('4310 端口已占用，当前服务未改动。请在电脑重启后先启动团队模式。','Port 4310 is busy. The existing service is unchanged. Stop it before starting team mode.'));process.exitCode=1;

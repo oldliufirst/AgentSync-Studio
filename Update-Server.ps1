@@ -52,20 +52,119 @@ function Receive-ReleaseFile([string]$Name, [string]$Hash) {
     return $file
 }
 
+$deployment = Join-Path $root 'data/deployment'
+$origin = "http://127.0.0.1:$Port"
+function Get-RunningBackend {
+    $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    if ($listeners.Port -notcontains $Port) { return }
+    $refuse = "无法确认端口 $Port 属于当前目录的后端，请手动停服后重试。 / Cannot verify this server on port $Port. Stop it manually before updating."
+    if (!$IsWindows) { throw $refuse }
+    $tcp = @(Get-NetTCPConnection -LocalPort $Port -State Listen)
+    $owners = @($tcp.OwningProcess | Sort-Object -Unique)
+    if ($owners.Count -ne 1 -or $tcp.LocalAddress -notcontains '127.0.0.1') { throw $refuse }
+    $info = Get-CimInstance Win32_Process -Filter "ProcessId=$($owners[0])"
+    if ($info.Name -ne 'node.exe' -or !$info.ExecutablePath) { throw $refuse }
+    $process = Get-Process -Id $info.ProcessId
+    $recordPath = Join-Path $deployment "server-$Port.json"
+    Assert-LocalPath $recordPath
+    $record = $null
+    if (Test-Path -LiteralPath $recordPath) {
+        $saved = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
+        if ($saved.pid -eq $process.Id -and $saved.token -match '^[0-9a-f]{32}$' -and
+            (Get-Item -LiteralPath $recordPath).LastWriteTime -ge $process.StartTime) { $record = $saved }
+    }
+    # Accept only the two documented Node entry points. Relative paths need a matching startup record.
+    if ($info.CommandLine -notmatch '^(?:"[^"]+"|\S+)\s+(?:"([^"]+)"|(\S+))(?:\s+"?([\d.]+)"?)?\s*$') { throw $refuse }
+    $entry = $Matches[1] ?? $Matches[2]
+    $ip = $Matches[3]
+    if (!$record -and ![IO.Path]::IsPathFullyQualified($entry)) { throw $refuse }
+    $entry = [IO.Path]::GetFullPath($entry,$root)
+    $team = $entry -eq (Join-Path $root 'scripts\serve-team.mjs')
+    if ($team) {
+        $lan = @($tcp.LocalAddress | Where-Object { $_ -ne '127.0.0.1' })
+        if ($Port -ne 4310 -or $lan.Count -ne 1 -or ($ip -and $ip -ne $lan[0])) { throw $refuse }
+        $ip = $lan[0]
+    } elseif ($entry -ne (Join-Path $root 'server.mjs') -or $ip -or $tcp.Count -ne 1) { throw $refuse }
+    $health = Invoke-RestMethod -Uri "$origin/api/health" -NoProxy -DisableKeepAlive -MaximumRedirection 0 -TimeoutSec 5
+    if (!$health.ok -or $health.service -ne 'AgentSync Studio' -or $health.version -notmatch '^\d+\.\d+\.\d+$') { throw $refuse }
+    return [pscustomobject]@{ Process=$process; Node=$info.ExecutablePath; Entry=$entry; IP=$ip; Record=$record; Version=$health.version }
+}
+
+function Restart-Backend($Previous) {
+    $live = Get-RunningBackend
+    if (!$live -or $Previous.Process.HasExited -or $live.Process.Id -ne $Previous.Process.Id) {
+        throw '服务进程已变化，请重新检查。 / Server changed during update. Check again.'
+    }
+    $pidFile = Join-Path $deployment 'backend.pid'
+    $request = Join-Path $deployment "restart-$Port.txt"
+    Assert-LocalPath $pidFile
+    Assert-LocalPath $request
+    [IO.Directory]::CreateDirectory($deployment) | Out-Null
+    $log = Join-Path $deployment ("backend-$Port-" + [guid]::NewGuid().ToString('N'))
+    $arguments = '"' + $live.Entry + '"'
+    if ($live.IP) { $arguments += ' ' + $live.IP }
+    Write-Host "正在重启服务端 / Restarting server on port $Port"
+    if ($live.Record) {
+        Set-Content -LiteralPath $request -Value $live.Record.token -Encoding ascii
+    } else {
+        # Legacy servers have no graceful restart signal. Do not interrupt an active connection.
+        $busy = Get-NetTCPConnection -OwningProcess $live.Process.Id -LocalPort $Port -State Established -ErrorAction SilentlyContinue
+        if ($busy) { throw '旧版服务仍有连接，请空闲时重试。 / Legacy server busy. Retry when idle.' }
+        Stop-Process -InputObject $live.Process -ErrorAction Stop
+    }
+    if (!$live.Process.WaitForExit(30000)) { throw '服务未在 30 秒内退出。 / Timed out waiting for server shutdown.' }
+    $oldEnv = @{}
+    try {
+        $settings = @{PORT="$Port";HOST='127.0.0.1'}
+        if ($live.Record) {
+            $settings.AGENTSYNC_LANG = $live.Record.language
+            $settings.AGENTSYNC_NODE_AUTO_REPORT = $live.Record.autoReport
+        }
+        foreach ($key in $settings.Keys) {
+            $oldEnv[$key] = [Environment]::GetEnvironmentVariable($key)
+            [Environment]::SetEnvironmentVariable($key,$settings[$key])
+        }
+        $started = Start-Process -FilePath $live.Node -WorkingDirectory $root -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput "$log.stdout.log" -RedirectStandardError "$log.stderr.log"
+    } finally {
+        foreach ($key in $oldEnv.Keys) { [Environment]::SetEnvironmentVariable($key,$oldEnv[$key]) }
+    }
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        Start-Sleep -Milliseconds 300
+        if ($started.HasExited) { break }
+        try {
+            $health = Invoke-RestMethod -Uri "$origin/api/health" -NoProxy -DisableKeepAlive -MaximumRedirection 0 -TimeoutSec 2
+            $desktopInfo = Invoke-RestMethod -Uri "$origin/api/client/desktop-release" -NoProxy -DisableKeepAlive -MaximumRedirection 0 -TimeoutSec 3
+        } catch { continue }
+        if ($health.ok -and $health.version -eq $target -and $desktopInfo.version -eq $target -and $desktopInfo.sha256 -eq $setupHash) {
+            $active = Get-RunningBackend
+            if ($active.Process.Id -ne $started.Id -or $active.IP -ne $live.IP) { break }
+            Set-Content -LiteralPath $pidFile -Value $started.Id -Encoding ascii
+            Write-Host "服务和客户端更新已验证 / Backend and desktop release verified: $target (PID $($started.Id))"
+            return
+        }
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "启动或更新验证失败，请查看日志。 / Startup or verification failed. See $log.stderr.log"
+}
+
 $setupHash = Get-ReleaseDigest $setup
 $zipHash = Get-ReleaseDigest $backend
 Assert-LocalPath $installer
 $needSetup = !(Test-Path -LiteralPath $installer) -or (Get-FileHash -LiteralPath $installer).Hash -ne $setupHash
-if (!$upgrade -and !$needSetup) {
-    Write-Host '已是最新版。如服务仍显示旧版本，请重启后端。 / Already up to date. Restart the backend if it is still serving an earlier version.'
+$running = Get-RunningBackend
+if ($running) {
+    Write-Host "运行版本 / Running: $($running.Version) (PID $($running.Process.Id))"
+    if ([version]$running.Version -gt [version]$target) { throw '运行版本更高，拒绝降级。 / Refusing to downgrade the running server.' }
+}
+$restart = $running -and ($upgrade -or $running.Version -ne $target -or $needSetup)
+if ($Check) {
+    Write-Host "需更新后端 / Backend upgrade: $upgrade. 需下载安装包 / Download installer: $needSetup. 需重启 / Restart: $restart."
     return
 }
-if ($Check) { Write-Host "需要更新后端 $upgrade，下载客户端 $needSetup。未修改文件。 / Backend upgrade: $upgrade. Installer download: $needSetup. No changes made."; return }
-
-# Do not replace code while the standard local or LAN server is listening.
-$listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
-if ($listeners.Port -contains $Port) {
-    throw '请先停止后端。运行时可使用 -Check 检查更新。 / Stop the backend before updating. Use -Check while it is running.'
+if (!$upgrade -and !$needSetup) {
+    if ($restart) { Restart-Backend $running }
+    else { Write-Host '已是最新版。 / Already up to date.' }
+    return
 }
 if ($source -and $upgrade) {
     $dirty = git -C $root status --porcelain
@@ -145,4 +244,5 @@ if ($upgrade -and $source) {
         throw
     }
 }
-Write-Host "已就绪。请按原方式启动本机或局域网服务，再重新打开客户端设置。 / Ready: $target. Start the backend with your usual local or LAN command, then reopen client settings."
+if ($restart) { Restart-Backend $running }
+else { Write-Host "已更新，服务原先未运行，请按原方式启动。 / Updated to $target. Server was stopped. Start it in the usual mode." }

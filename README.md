@@ -58,13 +58,13 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 
 客户端只向当前连接的服务端检查更新。GitHub 发布新版后，管理员可以决定团队何时升级。请在服务端根目录用 PowerShell 7 运行以下命令。
 
-首次从 0.0.3 或更早版本升级，请先停服并备份 `data`。如果使用后端 ZIP，校验并解压 0.0.4 后端包，只把 `Update-Server.ps1` 复制到旧服务端根目录。如果使用 Git，确认工作区干净后运行 `git pull --ff-only origin refs/tags/v0.0.4`。然后在原目录运行 `./Update-Server.ps1 -Version 0.0.4`，补齐对应的桌面安装包。
+每次升级前先备份 `data`。首次从早期版本接入时，ZIP 用户可从 0.0.4 发布页下载并校验新版 `Update-Server.ps1`，放在原服务端根目录。Git 用户请确认工作区干净并快进到发布页标明的修订提交。然后在原目录运行 `./Update-Server.ps1 -Version 0.0.4`。已安装原版 0.0.4 的 ZIP 用户如需完整的平滑停止支持，请先停服，再用修订版后端包覆盖程序文件，保留原 `data` 和 `artifacts`。
 
 ~~~powershell
 # 仅检查正式版，可在服务运行时执行
 ./Update-Server.ps1 -Check
 
-# 停止服务并备份 data 后，更新至最新正式版
+# 更新至最新正式版，自动重启运行中的 Windows 后端
 ./Update-Server.ps1
 ~~~
 
@@ -72,7 +72,8 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 
 - Git 源码部署要求工作区干净，按官方版本标签快进。解压包部署会先在 `artifacts/server-update-*/previous` 备份即将覆盖的文件。两种方式都保留 `data`。
 - 脚本校验 GitHub 正式版附件的 SHA256，将同版本 Windows 安装包放到服务端。版本已一致时也能补齐缺失的安装包。
-- 更新完成后，按原来的方式启动服务端，例如 `node server.mjs` 或 `node scripts/serve-team.mjs 局域网IPv4地址`。检查 `/api/health` 和 `/api/client/desktop-release` 的版本号是否一致。旧客户端重新打开「本机设置 → 工具与更新」，点击「在线更新」即可。
+- Windows 下，脚本会核对当前目录、监听进程和运行版本。文件更新成功或进程仍在运行旧版时，会按原来的本机或局域网模式在后台重启，并校验服务版本和客户端安装包。重复执行不会重启已同步的服务。重启会短暂中断连接，请在维护窗口操作。进程号和日志位于 `data/deployment`。
+- 如果旧版以相对路径启动且没有进程记录，或无法核实服务身份，请先手动停服。非 Windows 系统也请先停服。原先未运行的服务不会自动启动，请按原方式执行 `node server.mjs` 或 `node scripts/serve-team.mjs 局域网IPv4地址`。服务就绪后，旧客户端重新打开「本机设置 → 工具与更新」，点击「在线更新」。
 
 ## 桌面客户端
 
