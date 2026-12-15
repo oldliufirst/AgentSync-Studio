@@ -53,7 +53,37 @@ async function api(path,method='GET',body,{timeoutMs=30000}={}){
  catch(error){if(error.name==='TimeoutError'||error.name==='AbortError')throw Error(uiText('连接服务器超时，请检查网络后重试。'));throw error;}
 }
 const endpoint=suffix=>`/projects/${project().id}${suffix}`;
-async function refresh(render=true){data=await api(backOffice?'/state':'/state?scope=joined');if(!data.projects.some(p=>p.id===projectId))projectId=data.projects[0]?.id;localStorage.setItem('studio-project',projectId||'');if(render)draw();}
+const statePath=backOffice?'/state':'/state?scope=joined';
+function applyState(next,render){
+ data=next;
+ if(!data.projects.some(p=>p.id===projectId))projectId=data.projects[0]?.id;
+ localStorage.setItem('studio-project',projectId||'');
+ if(render)draw();
+}
+async function refresh(render=true){applyState(await api(statePath),render);}
+let checkingState=false;
+function canRefreshView(){
+ if(document.hidden||$('#modal').open||document.activeElement?.matches('input,textarea,select,[contenteditable]'))return false;
+ return !Array.from(document.querySelectorAll('#app form input,#app form textarea,#app form select')).some(field=>{
+  if(field.tagName==='SELECT')return field.selectedIndex!==Math.max(0,Array.from(field.options).findIndex(option=>option.defaultSelected));
+  return ['checkbox','radio'].includes(field.type)?field.checked!==field.defaultChecked:field.value!==field.defaultValue;
+ });
+}
+async function checkSharedState(){
+ const previous=data;
+ if(checkingState||!previous?.revision||!canRefreshView())return;
+ checkingState=true;
+ try{
+  const next=await api(statePath+(backOffice?'?':'&')+'since='+encodeURIComponent(previous.revision));
+  if(next.unchanged||!next.revision||data!==previous||!canRefreshView())return;
+  const workspace=$('.workspace'),top=workspace?.scrollTop,left=workspace?.scrollLeft;
+  applyState(next,true);
+  if(workspace)$('.workspace')?.scrollTo(left,top);
+ }catch(error){console.warn('State refresh failed',error);}
+ finally{checkingState=false;}
+}
+setInterval(checkSharedState,3000);
+document.addEventListener('visibilitychange',checkSharedState);
 function renderLogin(){
  $('#app').innerHTML=`<main class="login"><section class="login-art"><div class="brand"><span class="brand-mark">A</span>AgentSync Studio</div><div><div class="eyebrow">BUILD TOGETHER. STAY IN SYNC.</div><h1>${uiText("每一份创意，")}<br>${uiText("都有自己的协作空间。")}</h1><p>${uiText("让人和 Agent 围绕任务协作。")}<br>${uiText("从需求到成果，从交接到交付，始终清晰有序。")}</p></div><div class="foot">${uiText("多项目协作 · 独立任务上下文 · AIStructure 同步")}</div></section><section class="login-form"><div class="login-box">${languageSwitch()}<h2>${uiText("欢迎回到工作台")}</h2><p>${uiText("管理员进入管理后台，普通账号与项目管理员进入项目工作台。")}</p><form data-form="login">${field(uiText('账号'),'username')}${field(uiText('密码'),'password','','password')}<div class="form-error" id="login-error"></div><button class="btn primary" type="submit">${uiText("登录工作台")}</button></form></div></section></main>`;
 }

@@ -9,7 +9,7 @@ function usageGuidePage(){
  const step=(n,title,body)=>'<article class="panel guide-step"><span class="guide-number">'+n+'</span><div><h2>'+title+'</h2>'+body+'</div></article>';
  const example=text=>'<div class="guide-example"><span>'+esc(text)+'</span>'+btn(uiText('复制示例'),'copy-guide-example',text,'sm')+'</div>';
  const fold=(title,body)=>'<details><summary>'+title+'</summary>'+body+'</details>';
- const actions=desktop?("<button type=\"button\" class=\"btn primary sm\" data-desktop-action=\"onboarding\">"+uiText("一键项目接入")+"</button><button type=\"button\" class=\"btn sm\" data-desktop-action=\"settings\">"+uiText("本机设置")+"</button>"):("<a class=\"btn primary sm\" href=\"/\">"+uiText("下载桌面客户端")+"</a>");
+ const actions=desktop?("<button type=\"button\" class=\"btn primary sm\" data-desktop-action=\"onboarding\">"+uiText("一键项目接入")+"</button><button type=\"button\" class=\"btn sm\" data-desktop-action=\"settings\">"+uiText("设置与更新")+"</button>"):("<a class=\"btn primary sm\" href=\"/\">"+uiText("下载桌面客户端")+"</a>");
  return head(uiText('使用指南'),uiText('在桌面端接入项目，再到 Agent 对话中选任务、做验证、交付成果。'),actions)+
  ("<div class=\"notice\">"+uiText("当前账号 · "))+esc(accountName(data.user))+uiText('　已加入 ')+mine.length+uiText(' 个项目 · 本人任务 ')+taskCount+uiText(' 项')+
  (!mine.length?("<p>"+uiText("请联系项目管理员将你的账号加入项目，再分配任务。")+"</p>"):'')+
@@ -49,7 +49,7 @@ function usageGuidePage(){
  fold(uiText('没有识别到插件'),("<p>"+uiText("核对打开的目录是否与接入结果一致。在原目录重新执行“一键接入 / 更新并安装”，重新加载 MCP 或新开对话，重试第 2 步。普通网页对话无法直接操作本机项目。")+"</p>"))+
  fold(uiText('找不到我的任务'),("<p>"+uiText("先核对登录账号和项目，更新一次任务列表。仍找不到时，请项目管理员核对负责人、任务状态和版本库授权。")+"</p>"))+
  fold(uiText('提交或上传失败'),("<p>"+uiText("排除网络、授权或仓库错误后，在“节点记录”点“连接本机待审节点”，选择原副本。自动提交节点点“重试原节点”。也可让 Agent 按原节点 ID 调用 retry_task_node，避免重复提交。")+"</p>"))+
- fold(uiText('如何更新或更换工具'),("<p>"+uiText("更新项目技能可在对话中请求 update_agent_plugin，然后重载连接。换工具时重新接入原项目。桌面程序更新与工具配置位于“本机设置 → 工具与更新”，凭证在“连接凭证”中管理。不要将凭证粘贴到对话。")+"</p>"))+
+ fold(uiText('如何更新或更换工具'),("<p>"+uiText("更新项目技能可在对话中请求 update_agent_plugin，然后重载连接。换工具时重新接入原项目。桌面程序更新与工具配置位于“设置与更新 → 工具与更新”，凭证在“连接凭证”中管理。不要将凭证粘贴到对话。")+"</p>"))+
  fold(uiText('如何交接任务'),("<p>"+uiText("在项目的“人员交接”发送说明与成果引用。交接资料由接收人确认。负责人变更后，重新检查任务权限和自动提交设置。")+"</p>"))+
  '</div></aside></div>';
 }

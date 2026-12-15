@@ -18,7 +18,7 @@ action=async function(name,id){
  }
  if(['client-setup','probe-client'].includes(name)){desktopMessage({kind:'settings',tab:1});return;}
  if(['updates-detect','updates-plugin','updates-mcp','updates-tools','updates-all'].includes(name)){desktopMessage({kind:'onboarding',projectId});return;}
- if(name==='uninstall-client'){toast(uiText('桌面版已内置组件，可在本机设置中管理。'));return;}
+ if(name==='uninstall-client'){toast(uiText('桌面版已内置组件，可在“设置与更新”中管理。'));return;}
  return desktopOriginalAction(name,id);
 };
 clientInstructions=()=>`<div class="notice"><strong>EXE ${uiText("已内置 MCP、插件与技能安装。")}</strong><p>${uiText("在“一键项目接入”选择已有 GPT 项目目录，默认仅同步 AIStructure。代码仍在原目录，任务与节点正常同步；默认由人员手动提交。仅当前负责人可在任务面板开启按节点自动提交，开启后本机 MCP 先提交明确列出的文件，取得版本回执后再上传节点。")}</p></div><button class="btn sm" onclick="desktopMessage({kind:'onboarding',projectId})">${uiText("一键项目接入")}</button>`;

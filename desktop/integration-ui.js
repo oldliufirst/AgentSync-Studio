@@ -1,7 +1,32 @@
 let desktopConnection=null,desktopProjects=[],desktopTools=[],desktopWorking=false;
+let desktopNewVersion='',desktopChecking=false,desktopNextCheck=0;
+function desktopUpdateBadge(result){
+ if(result&&(result.downloadAvailable||!result.updateMessage))desktopNewVersion=result.updateAvailable?result.latestVersion:'';
+ for(const button of document.querySelectorAll('[data-desktop-action="settings"]')){
+  button.querySelector('.desktop-update-dot')?.remove();
+  if(!desktopNewVersion)continue;
+  const dot=document.createElement('span');
+  dot.className='desktop-update-dot';
+  dot.title=uiText('发现新版本 ')+desktopNewVersion;
+  dot.setAttribute('role','img');
+  dot.setAttribute('aria-label',dot.title);
+  button.append(dot);
+ }
+}
+async function desktopCheckVersion(){
+ if(desktopChecking||Date.now()<desktopNextCheck||document.hidden||!document.querySelector('[data-desktop-action="settings"]'))return;
+ desktopChecking=true;
+ try{desktopUpdateBadge(await desktopRpc('maintenance',{releaseOnly:true}));}
+ catch{/* Retry silently on the next check. */}
+ finally{desktopChecking=false;desktopNextCheck=Date.now()+300000;}
+}
+setInterval(desktopCheckVersion,60000);
+document.addEventListener('visibilitychange',desktopCheckVersion);
 function desktopChrome(){
  const actions=document.querySelector('.top-actions');
- if(actions&&!actions.querySelector('[data-desktop-action]')){const user=actions.lastElementChild;user.insertAdjacentHTML('beforebegin',`<button class="btn primary sm" data-desktop-action="onboarding">${icon('plus')}${uiText("一键项目接入")}</button><button class="btn sm" data-desktop-action="settings">${icon('tool')}${uiText("本机设置")}</button>`);}
+ if(actions&&!actions.querySelector('[data-desktop-action]')){const user=actions.lastElementChild;user.insertAdjacentHTML('beforebegin',`<button class="btn primary sm" data-desktop-action="onboarding">${icon('plus')}${uiText("一键项目接入")}</button><button class="btn sm" data-desktop-action="settings">${icon('tool')}${uiText("设置与更新")}</button>`);}
+ desktopUpdateBadge();
+ desktopCheckVersion();
  const login=document.querySelector('.login-box');if(login&&!login.querySelector('.desktop-server'))login.insertAdjacentHTML('beforeend',`<div class="desktop-server"><span class="small muted">${uiText("服务器 · ")}${esc(location.host)}</span><button class="btn quiet sm" data-desktop-action="server">${uiText("更换服务器")}</button></div>`);
 }
 function desktopProgress(message){const status=document.querySelector('[data-desktop-progress]');if(status){status.textContent=message;status.classList.remove('hidden');}}
@@ -42,11 +67,13 @@ async function desktopPlan(){
  desktopProgress(uiText('目录已核对，点击“一键接入 / 更新并安装”继续。'));
 }
 async function desktopSettings(tab=1){
- desktopDialog(uiText('本机设置'),uiText('管理当前电脑的 Agent 工具、连接和桌面版本。'),`<div class="modal-body"><div class="tabs desktop-tabs"><button class="btn ${tab===1?'primary':''}" data-desktop-action="maintenance">${icon('tool')}${uiText("工具与更新")}</button><button class="btn ${tab===0?'primary':''}" data-desktop-action="connections">${icon('shield')}${uiText("连接凭证")}</button><button class="btn" data-desktop-action="server">${uiText("更换服务器")}</button></div><div data-desktop-settings><p class="muted" role="status">${uiText("正在加载…")}</p></div></div>`, '',true);
+ desktopDialog(uiText('设置与更新'),uiText('管理当前电脑的 Agent 工具、连接和桌面版本。'),`<div class="modal-body"><div class="tabs desktop-tabs"><button class="btn ${tab===1?'primary':''}" data-desktop-action="maintenance">${icon('tool')}${uiText("工具与更新")}</button><button class="btn ${tab===0?'primary':''}" data-desktop-action="connections">${icon('shield')}${uiText("连接凭证")}</button><button class="btn" data-desktop-action="server">${uiText("更换服务器")}</button></div><div data-desktop-settings><p class="muted" role="status">${uiText("正在加载…")}</p></div></div>`, '',true);
  await desktopSettingsContent(tab);
 }
 async function desktopSettingsContent(tab){
- const result=await desktopRpc(tab===0?'connections':'maintenance'),container=document.querySelector('[data-desktop-settings]');if(!container)return;
+ const result=await desktopRpc(tab===0?'connections':'maintenance');
+ if(tab!==0)desktopUpdateBadge(result);
+ const container=document.querySelector('[data-desktop-settings]');if(!container)return;
  if(tab===0){container.innerHTML=`<div class="notice">${uiText("一键项目接入会自动配置连接。删除凭证会断开使用它的 MCP。")}</div><div class="table-wrap"><table><thead><tr><th>${uiText("连接名称")}</th><th>${uiText("有效期至")}</th><th>${uiText("操作")}</th></tr></thead><tbody>${(result.records||[]).map(item=>`<tr><td><strong>${esc(item.name)}</strong><div class="small muted">${date(item.createdAt)}</div></td><td>${date(item.expires)}</td><td><button class="btn danger sm" data-desktop-action="revoke" data-id="${esc(item.id)}">${uiText("删除")}</button></td></tr>`).join('')}</tbody></table></div><div class="section-head"><span class="small muted">${result.records?.length||0} ${uiText("个连接")}</span><button class="btn" data-desktop-action="create-connection">${uiText("新建高级凭证")}</button></div>`;return;}
  container.innerHTML=`<div class="desktop-version"><div>${tag(uiText('桌面版'),'gray')}<h2>AgentSync Studio ${esc(result.clientVersion)}</h2><p class="muted">${result.updateAvailable?uiText('发现新版本 ')+esc(result.latestVersion):result.downloadAvailable?uiText('当前已是最新版本'):uiText('服务器尚未发布桌面安装包')}</p></div><button class="btn ${result.updateAvailable?'primary':''}" data-desktop-action="update" ${result.updateAvailable?'':'disabled'}>${icon('download')}${uiText("在线更新")}</button></div><div class="section-head"><h3>Agent ${uiText("工具")}</h3><button class="btn sm" data-desktop-action="maintenance">${uiText("重新检测")}</button></div><div class="desktop-tool-list">${result.tools.map(item=>`<div class="desktop-tool"><div>${icon('bot')}<strong>${esc(item.tool)}</strong>${tag(item.ready?uiText('可用'):uiText('未配置'),item.ready?'green':'gray')}<p class="small muted">${esc(item.reason)}</p></div><button class="btn sm" data-desktop-action="configure" data-id="${esc(item.tool)}">${uiText("配置程序")}</button></div>`).join('')}</div><p class="small muted desktop-server-label">${uiText("服务器：")}${esc(location.origin)}</p>`;
 }

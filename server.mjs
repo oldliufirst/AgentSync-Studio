@@ -83,10 +83,12 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
   for(const p of state.projects){p.resources ||= [];p.deliveries ||= [];p.projectInvites ||= [];p.projectSessions ||= [];p.checkoutActions ||= [];initializeCheckouts(p);}
   initializeAccess(state);
   state.defaultPasswordVersion=2;
+  let stateRevision;
   const persist=()=>{
     state.mcpTokens=state.mcpTokens.filter(key=>!key.revokedAt);
     for(const project of state.projects){syncProjectAccess(project,state.users);pruneCheckoutHistory(project);}
     db.prepare('INSERT INTO app_state(id,json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json').run(JSON.stringify(state));
+    stateRevision=randomBytes(16).toString('hex');
     if(dbPath!==':memory:')for(const p of state.projects)for(const m of p.members) {
       if(!activeAccount(state.users.find(account=>account.id===m.userId)))continue;
       try{
@@ -537,7 +539,12 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         persist();json(res,200,{ok:true},{'Set-Cookie':`studio_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`});return;
       }
       if(req.method==='POST'&&route[1]==='logout') { const key=/(?:^|; )studio_session=([^;]+)/.exec(req.headers.cookie||'')?.[1];sessions.delete(key);json(res,200,{ok:true},{'Set-Cookie':'studio_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});return; }
-      if(req.method==='GET'&&route[1]==='state') {json(res,200,publicState(user,url.searchParams.get('scope')==='joined'));return;}
+      if(req.method==='GET'&&route[1]==='state') {
+        const joined=url.searchParams.get('scope')==='joined';
+        const revision=stateRevision+'-'+user.id+'-'+Number(joined);
+        if(url.searchParams.get('since')===revision){json(res,200,{unchanged:true});return;}
+        json(res,200,{...publicState(user,joined),revision});return;
+      }
       if(req.method==='POST'&&route[1]==='projects'&&route.length===2) {
         if(!user.globalAdmin)fail('只有平台管理员可以创建项目',403);
         const vcs=input.vcs||null;

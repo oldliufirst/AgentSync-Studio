@@ -22,4 +22,4 @@ A unique match can start work immediately. If a name matches more than one task,
 - Automatic commits are off by default. Only the current assignee controls the task switch. If a checkpoint fails, fix the cause and retry the original checkpoint with `retry_task_node`. Do not duplicate a commit.
 - For handoffs, record what changed and what remains, then reassign the task. The recipient should check the latest scope in a new conversation.
 
-Use **Local settings** to check tools and software updates. Run `update_agent_plugin` to refresh project skills. Do not paste credentials in chat.
+Use **Settings and updates** to check tools and software updates. Run `update_agent_plugin` to refresh project skills. Do not paste credentials in chat.
