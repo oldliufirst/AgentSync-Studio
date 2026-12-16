@@ -85,7 +85,12 @@ sealed partial class StudioForm : Form {
                     Process.Start(new ProcessStartInfo(file, "--update --wait-pid " + Process.GetCurrentProcess().Id) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(file), WindowStyle = ProcessWindowStyle.Normal }); Close(); return;
                 } finally { updating = false; }
             }
-            if (kind == "server") { var valid = await onboarding.NativeWorker.Call("validate-origin", new { serverUrl = N.S(N.Obj(message["input"]), "serverUrl") }); serverAddress = N.S(valid, "origin"); await Reply(id, valid, null); await NavigateServer(); return; }
+            if (kind == "server") {
+                var valid = await onboarding.NativeWorker.Call("change-origin", new { previous = origin, serverUrl = N.S(N.Obj(message["input"]), "serverUrl") });
+                serverAddress = N.S(valid, "origin");
+                if (Convert.ToInt32(valid["failed"]) > 0) MessageBox.Show(this, StudioLanguage.Text("部分本机副本无法更新地址，请登录后重新绑定已有项目。", "Some local copies could not be updated. Bind those projects again after signing in."));
+                await Reply(id, valid, null); await NavigateServer(); return;
+            }
             if (kind == "rpc") {
                 string action = N.S(message, "action"); if (!new[] { "identity", "connect-review", "review-operation", "local-action", "revert-node-version", "projects", "plan", "describe", "setup", "open", "tools", "maintenance", "connections", "create-connection", "revoke-connection", "configure-tool" }.Contains(action)) throw new Exception(StudioLanguage.Text("桌面操作无效","Desktop operation is invalid"));
                 await Attach(null); var result = await onboarding.NativeWorker.Call(action, message.ContainsKey("input") ? message["input"] : new { }); await Reply(id, result, null); return;
