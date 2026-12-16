@@ -147,6 +147,10 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
       if(node.manifestFingerprint!==args.manifestFingerprint)fail('节点附件清单已变化',409);const receipt=agentNodeReceipt(task,node);if(receipt.missingFiles.length)fail('节点附件尚未完整上传',409);
       if(node.backendState!=='uploaded'){node.backendState='uploaded';node.uploadedAt=now();touchTaskNodes(task);persist();}return agentNodeReceipt(task,node);
     }
+    if(name==='list_recycled_tasks'){
+      const project=projectFor(user,args.projectId,true);
+      return {tasks:project.tasks.filter(task=>task.deletedAt).map(({id,number,title,parentId,ownerId,status,deletedAt})=>({id,number,title,parentId,ownerId,status,deletedAt}))};
+    }
     const mutation=mcpMutation(user,name,args);
     if(mutation){
       const token=randomBytes(32).toString('hex');sessions.set(token,{userId:user.id,expires:Date.now()+60000});

@@ -24,6 +24,19 @@
 
 也可以输入 `@渲染优化`。遇到同名任务时，用任务详情顶部的短 ID 指定具体任务。阶段记录与代码提交分开管理，记录进度不会默认提交代码。
 
+### 通过 MCP 管理任务回收站
+
+平台管理员和项目管理员可在有管理权限的项目中使用以下工具。升级服务端后，重新加载 MCP 连接即可刷新工具列表。请从 `list_tasks` 或回收站查询结果中复制任务的完整 ID 和标题。
+
+| 工具 | 必填参数 | 效果 |
+| --- | --- | --- |
+| `delete_task` | `projectId`、`taskId`、`confirm` | 将任务和尚未删除的子任务移入回收站。 |
+| `list_recycled_tasks` | `projectId` | 返回 `tasks`，包含任务 ID、编号、标题、父任务 ID、负责人、状态和删除时间。 |
+| `restore_task` | `projectId`、`taskId` | 恢复任务及同批删除的子任务。若父任务仍在回收站，请先恢复父任务。 |
+| `purge_task` | `projectId`、`taskId`、`confirm` | 永久删除回收站中的任务及全部子任务，包括之前单独删除的子任务。操作无法撤销。 |
+
+两种删除操作都要求 `confirm` 与当前完整任务标题完全一致。继续处理已有任务请用 `resume_task`。
+
 ## 快速开始
 
 Windows x64 客户端用于管理项目、账号和任务。Node.js 后端提供 API、MCP 和数据存储，可运行在本机或可信局域网内的独立电脑上。
@@ -58,7 +71,7 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 
 客户端只向当前连接的服务端检查更新。GitHub 发布新版后，管理员可以决定团队何时升级。请在服务端根目录用 PowerShell 7 运行以下命令。
 
-每次升级前先备份 `data`。首次从早期版本接入时，ZIP 用户可从 0.0.5 发布页下载并校验新版 `Update-Server.ps1`，放在原服务端根目录。Git 用户请确认工作区干净并快进到发布页标明的修订提交。然后在原目录运行 `./Update-Server.ps1 -Version 0.0.5`。已安装原版 0.0.4 的 ZIP 用户如需完整的平滑停止支持，请先停服，再用修订版后端包覆盖程序文件，保留原 `data` 和 `artifacts`。
+每次升级前先备份 `data`。首次从早期版本接入时，ZIP 用户可从 0.0.6 发布页下载并校验新版 `Update-Server.ps1`，放在原服务端根目录。Git 用户请确认工作区干净并快进到发布页标明的修订提交。然后在原目录运行 `./Update-Server.ps1 -Version 0.0.6`。已安装原版 0.0.4 的 ZIP 用户如需完整的平滑停止支持，请先停服，再用修订版后端包覆盖程序文件，保留原 `data` 和 `artifacts`。
 
 ~~~powershell
 # 仅检查正式版，可在服务运行时执行
@@ -68,7 +81,7 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 ./Update-Server.ps1
 ~~~
 
-要统一到指定版本，可用 `./Update-Server.ps1 -Version 0.0.5` 代替第二条命令。自定义监听端口时加上 `-Port 端口号`，默认检查 4310。脚本会拒绝降级。
+要统一到指定版本，可用 `./Update-Server.ps1 -Version 0.0.6` 代替第二条命令。自定义监听端口时加上 `-Port 端口号`，默认检查 4310。脚本会拒绝降级。
 
 - Git 源码部署要求工作区干净，按官方版本标签快进。解压包部署会先在 `artifacts/server-update-*/previous` 备份即将覆盖的文件。两种方式都保留 `data`。
 - 脚本校验 GitHub 正式版附件的 SHA256，将同版本 Windows 安装包放到服务端。版本已一致时也能补齐缺失的安装包。
@@ -85,7 +98,7 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 npm run build:desktop
 ~~~
 
-安装包和 SHA256 回执生成在 artifacts/desktop-0.0.5/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
+安装包和 SHA256 回执生成在 artifacts/desktop-0.0.6/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
 
 ## 目录与验证
 
