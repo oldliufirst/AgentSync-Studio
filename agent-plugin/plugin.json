@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "agentsync-project",
-  "version": "0.0.6",
+  "version": "0.0.7",
   "description": "Manage assigned tasks and report checkpoints in a connected AgentSync project. 在局域网 AgentSync 项目中读取本人任务、自动上报阶段节点和更新资料；版本库提交与验收分别确认。",
   "author": {"name": "AgentSync Studio"},
   "extensions": {"com.openai": {"onboardingSkill": "./skills/agentsync-task/SKILL.md", "interface": {"displayName": "AgentSync 项目助手", "shortDescription": "当前账号、任务与阶段总结"}}}

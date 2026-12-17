@@ -1,5 +1,5 @@
 import {createLocalMcp} from './lib/local-mcp.mjs';
-import {noLinks} from './lib/local-checkouts.mjs';
+import {noLinks,readMcpCredential} from './lib/local-checkouts.mjs';
 import http from 'node:http';
 import {manualVersionControl,manualVersionMessage} from './lib/working-project.mjs';
 import {readFileSync,createReadStream,statSync} from 'node:fs';
@@ -49,7 +49,7 @@ export async function createReviewServer(options){
      const args=read(resolve(context.accountRoot,'.mcp.json')).mcpServers?.agentsync?.args;
      const index=args?.indexOf('--config')??-1;
      if(index<0||!args[index+1])throw Error('请先修复项目 MCP 配置');
-     const config=read(args[index+1]);
+     const config=readMcpCredential(args[index+1]);
      if(config.origin!==serverOrigin||config.accountId!==context.accountId||read(resolve(context.workspace,'.agentsync/project.json')).projectId!==context.projectId)throw Error('本机 MCP 账号、项目或服务不匹配');
      const dispatch=createLocalMcp(config,context.workspace,{activeDirectory:context.accountRoot});
      const response=await dispatch({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'retry_task_node',arguments:{taskId:context.taskId,nodeId:nodes[0].id}}});

@@ -9,7 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, createHash } from 'node:crypto';
 import { id,now,fail,required,paths,contains,checkScope,hashPassword,verifyPassword,member,grants,canAdmin,event,transfer,seed,accountType,accountTypes } from './lib/domain.mjs';
-import { projectDocuments,writeDocuments,projectFileEntries,taskFileEntries,accountTasks,workspaceDocuments,projectResourceEntries } from './lib/export.mjs';
+import { projectDocuments,writeDocuments,matchesMirror,projectFileEntries,taskFileEntries,accountTasks,workspaceDocuments,projectResourceEntries } from './lib/export.mjs';
 import { isLoopback,isPrivateAddress } from './lib/network.mjs';
 import {activeAccount,managementState,projectManagementState,createAccount,updateAccount,trashProject,trashTask,restoreTask,removeProjectMember} from './lib/management.mjs';
 import {zipStream,zipFiles} from './lib/zip.mjs';
@@ -84,21 +84,34 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
   initializeAccess(state);
   state.defaultPasswordVersion=2;
   let stateRevision;
+  const mirrorVersions=new Map(),documentCache=new Map();
   const persist=()=>{
     state.mcpTokens=state.mcpTokens.filter(key=>!key.revokedAt);
     for(const project of state.projects){syncProjectAccess(project,state.users);pruneCheckoutHistory(project);}
     db.prepare('INSERT INTO app_state(id,json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json').run(JSON.stringify(state));
     stateRevision=randomBytes(16).toString('hex');
-    if(dbPath!==':memory:')for(const p of state.projects)for(const m of p.members) {
+    if(dbPath===':memory:')return;
+    const peopleVersion=digest(JSON.stringify([state.users,state.historicalPeople]));
+    const current=new Set(state.projects.map(p=>p.id));
+    for(const key of mirrorVersions.keys())if(!current.has(key))mirrorVersions.delete(key);
+    if(documentCache.size>50000)documentCache.clear();
+    for(const p of state.projects){
+     const version=peopleVersion+digest(JSON.stringify(p));
+     if(mirrorVersions.get(p.id)===version)continue;
+     mirrorVersions.delete(p.id);
+     let complete=true;
+     for(const m of p.members) {
       if(!activeAccount(state.users.find(account=>account.id===m.userId)))continue;
       try{
-        const projectRoot=join(dirname(dbPath),'projects',p.id),accountRoot=join(projectRoot,'accounts',m.userId),layout=workspaceDocuments(documentsFor(p,m.userId));writeDocuments(projectRoot,layout.sharedDocuments);writeDocuments(accountRoot,layout.documents);
+        const projectRoot=join(dirname(dbPath),'projects',p.id),accountRoot=join(projectRoot,'accounts',m.userId),layout=workspaceDocuments(documentsFor(p,m.userId));writeDocuments(projectRoot,layout.sharedDocuments,documentCache);writeDocuments(accountRoot,layout.documents,documentCache);
         for(const entry of [...deliveryFiles(p,m.userId),...taskFileEntries(p,m.userId)]){
           const task=entry.taskId?p.tasks.find(task=>task.id===entry.taskId):null,file=task?[...task.resources,...task.outputs].find(file=>file.id===entry.fileId):p.deliveries.find(delivery=>delivery.id===entry.deliveryId).files.find(file=>file.id===entry.fileId),target=join(accountRoot,...entry.path.split('/'));
-          if(existsSync(target)&&statSync(target).isFile()&&statSync(target).size===file.size)continue;
+          if(matchesMirror(target,entry,documentCache))continue;
           mkdirSync(dirname(target),{recursive:true});const temporary=target+'.'+id()+'.tmp';if(file.blobId)copyFileSync(uploadPath(uploadDir,file),temporary);else writeFileSync(temporary,Buffer.from(file.data,'base64'));renameSync(temporary,target);
         }
-      }catch(error){console.error('AIStructure 镜像失败，可重新同步：',error.message);}
+      }catch(error){complete=false;console.error('AIStructure 镜像失败，可重新同步：',error.message);}
+     }
+     if(complete)mirrorVersions.set(p.id,version);
     }
   };
   reconcileRepositoryEvents(state,{limit:1000});
@@ -169,7 +182,7 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
     }
     if(!project)fail('项目不存在或没有权限',404);
     if(name==='get_agent_plugin'){if(!member(project,user.id))fail('请先加入项目',403);return {plugin:currentPlugin};}
-    if(name==='list_tasks')return {tasks:project.tasks.map(({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion})=>({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion}))};
+    if(name==='list_tasks')return {tasks:project.tasks.map(({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion,editVersion=1})=>({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion,editVersion}))};
     if(name==='get_task_context'){const task=project.tasks.find(task=>task.id===args.taskId);if(!task)fail('任务不存在',404);const context=focusedTaskContext(project,user,task),{latestSummaries,rules,...bounded}=context;return {account:{id:user.id,accountType:accountType(user)},projectId:project.id,policyVersion:project.policyVersion,task:{...bounded,reports:latestSummaries},rules,repository:context.repository||null,nextAction:context.nextAction};}
     if(name==='get_project_workflow')return {policy:project.workflowPolicy};
     if(name==='get_project_storage'){const storage=projectStorageOverview(projectFor(user,project.id));return {...storage,accounts:project.admin?storage.accounts:storage.accounts.filter(account=>account.accountId===user.id)};}
@@ -537,9 +550,8 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
       if(req.method==='POST'&&route[1]==='account'&&route[2]==='password') {
         if(!verifyPassword(input.oldPassword,user.passwordHash))fail('当前密码错误',403);
         user.passwordHash=hashPassword(input.newPassword);
-        for(const [key,session] of sessions)if(session.userId===user.id)sessions.delete(key);
+        revokeAccount(user.id);
         const token=randomBytes(32).toString('hex');sessions.set(token,{userId:user.id,expires:Date.now()+8*3600000});
-        for(const p of state.projects){for(const s of [...p.agentSessions,...p.projectSessions].filter(s=>s.ownerId===user.id))s.revoked=true;for(const i of [...p.invites,...p.projectInvites].filter(i=>i.ownerId===user.id))i.revoked=true;}
         persist();json(res,200,{ok:true},{'Set-Cookie':`studio_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800`});return;
       }
       if(req.method==='POST'&&route[1]==='logout') { const key=/(?:^|; )studio_session=([^;]+)/.exec(req.headers.cookie||'')?.[1];sessions.delete(key);json(res,200,{ok:true},{'Set-Cookie':'studio_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});return; }
@@ -958,12 +970,19 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
           transfer(p,t,input.ownerId,user.id);
         }
         if(input.status!==undefined) {
+          if(input.expectedStatus!==undefined&&input.expectedStatus!==t.status)fail('任务状态已改变，请刷新后重试',409);
           const transitions={todo:['active'],active:['blocked','review'],blocked:['active'],review:['active','done'],done:['active']};
           if(!Object.hasOwn(transitions,input.status))fail('状态无效');
           if(input.status==='done'&&!admin)fail('需要管理员验收后完成',403);
           if(!admin&&!transitions[t.status].includes(input.status))fail('不允许此状态流转');
+          if(input.status==='done'&&t.status!=='review'&&t.status!=='done'&&!String(input.reason||'').trim())fail('未进入待审核阶段，直接关闭任务必须填写原因',409);
           if(input.status==='done'&&p.tasks.some(c=>!c.deletedAt&&c.parentId===t.id&&c.status!=='done'))fail('请先完成所有子任务');
-          try{recordTaskTransition(p,t,user,{from:t.status,to:input.status,reason:input.reason});}catch(error){error.status||=400;throw error;}t.status=input.status;event(p,user.id,'任务状态更新',`${t.title} · ${t.status}`,t.id);
+          try{recordTaskTransition(p,t,user,{from:t.status,to:input.status,reason:input.reason});}catch(error){error.status||=400;throw error;}if(input.status==='done'&&t.status!=='done'){
+            const forced=t.status!=='review';
+            (t.acceptanceHistory??=[]).push({at:now(),actorId:user.id,from:t.status,forced,reason:input.reason?.trim()||'',assignmentVersion:t.assignmentVersion});
+            if(forced)event(p,user.id,'跳过审核关闭任务',input.reason.trim(),t.id);
+          }
+          t.status=input.status;event(p,user.id,'任务状态更新',`${t.title} · ${t.status}`,t.id);
           if(t.status==='done'){for(const s of p.agentSessions.filter(s=>s.taskId===t.id))s.revoked=true;for(const i of p.invites.filter(i=>i.taskId===t.id))i.revoked=true;}
         }
         if(input.tool!==undefined||input.model!==undefined) {

@@ -49,8 +49,10 @@ sealed class Surface : Panel {
 }
 
 sealed class RoundButton : Button {
-    internal bool Primary, Danger, Selected, Navigation;
-    internal int Indent;
+    internal bool Primary, Danger;
+    internal bool Selected { get; set; }
+    internal bool Navigation { get; set; }
+    internal int Indent { get; set; }
     internal string Glyph = "";
     bool hover;
     internal RoundButton() { FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; Font = Theme.Font(); Cursor = Cursors.Hand; SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); }

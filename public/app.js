@@ -167,7 +167,7 @@ function content(p){
  if(page==='mcp')return typeof mcpPage==='function'?mcpPage():head(uiText('MCP 服务'),uiText('请刷新页面以加载最新功能。'));
  if(page==='plugin')return typeof agentPluginPage==='function'?agentPluginPage():head(uiText('Agent 插件'),uiText('请刷新页面以加载最新功能。'));
  if(page==='guide')return typeof usageGuidePage==='function'?usageGuidePage():head(uiText('使用指南'),uiText('请刷新页面以加载最新功能。'));
- if(page==='account')return head(uiText('账号设置'),uiText('管理当前账号的登录密码。'))+`<div class="panel"><h3>${esc(accountName(data.user))} · ${esc(data.user.username)}</h3><p class="small muted">${uiText("修改密码会撤销其他网页登录会话和已有 Agent 凭证。")}</p>${btn(uiText('修改登录密码'),'account-password','','primary')}</div>`;
+ if(page==='account')return head(uiText('账号设置'),uiText('管理当前账号的登录密码。'))+`<div class="panel"><h3>${esc(accountName(data.user))} · ${esc(data.user.username)}</h3><p class="small muted">${uiText("修改密码会撤销其他网页登录会话、Agent 凭证和 MCP 令牌，请重新连接。")}</p>${btn(uiText('修改登录密码'),'account-password','','primary')}</div>`;
  return '';
 }
 function activity(events){return events.length?events.map(e=>`<div class="activity"><div class="feed-icon">${icon(e.type.includes(uiText('讨论'))?'message':'tasks')}</div><div class="activity-content"><strong>${esc(person(e.userId))}</strong> · ${esc(uiText(e.type))}<p>${esc(e.detail)}</p><time>${date(e.at)}</time></div></div>`).join(''):empty(uiText('还没有协作记录'));}
@@ -289,6 +289,13 @@ function showDetail(id,keep=false){
  let inner='';
  if(detailTab==='brief')inner=`<h3>${uiText("要求与验收")}</h3><div class="markdown">${esc(t.description)}</div><div class="separator"></div><h3>Agent ${uiText("配置")}</h3><p class="small muted">${esc(t.tool)} · ${esc(t.model==='由负责人选择'?uiText(t.model):t.model)}</p>${owner?btn(uiText('选择工具与模型'),'agent-config',t.id,'sm'):''}${p.tasks.some(c=>c.parentId===t.id)?`<div class="separator"></div><h3>${uiText("子任务")}</h3>${p.tasks.filter(c=>c.parentId===t.id).map(c=>`<p><a href="#" data-action="detail" data-id="${c.id}">${esc(c.title)}</a> ${tag(states[c.status],stateColor[c.status])}</p>`).join('')}`:''}`;
  if(detailTab==='resources')inner=`<div class="actions">${owner||admin?btn(uiText('追加说明 / MD'),'add-resource',t.id,'sm')+btn(uiText('上传资料文件'),'upload-resource',t.id,'sm'):''}</div><div class="separator"></div>${t.resources.map(r=>resourceCard(r,r.kind==='file'?'/api'+endpoint(`/tasks/${t.id}/resources/${r.id}`):'',owner||admin?btn(uiText('删除资料'),'delete-task-resource',t.id+'|'+r.id,'danger sm'):'')).join('')||empty(uiText('原型、需求文档、图片与模型资料可以追加到这里。'),'file')}`;
+ if(detailTab==='brief'&&t.acceptanceHistory?.length){
+  const en=studioLanguage==='en';
+  inner+='<h3>'+(en?'Review history':'验收记录')+'</h3>'+t.acceptanceHistory.slice().reverse().map(entry=>{
+   const action=entry.forced?(en?'Closed without review':'跳过审核关闭'):(en?'Accepted':'验收通过');
+   return '<p>'+action+' · '+esc(person(entry.actorId))+' · '+date(entry.at)+' · v'+esc(entry.assignmentVersion)+'</p>'+(entry.reason?'<div class="markdown">'+esc(entry.reason)+'</div>':'');
+  }).join('');
+ }
  if(detailTab==='brief'&&admin&&t.status==='review')inner+='<div class="separator"></div>'+btn(uiText('要求返工'),'task-rework',t.id,'danger sm')+("<p class=\"small muted\">"+uiText("填写验收未通过原因后退回进行中，并计入本轮返工记录。")+"</p>");
  if(detailTab==='records')inner=typeof submittedNodes==='function'?submittedNodes(p,t):("<div class=\"notice\">"+uiText("请刷新页面以加载节点记录。")+"</div>");
  if(detailTab==='discussion')inner=`${btn(uiText('添加讨论'),'task-discussion',t.id,'primary sm')}<div class="separator"></div>${p.discussions.filter(d=>d.taskId===t.id).map(d=>message(p,d)).join('')||empty(uiText('与任务相关的讨论会同步到 AIStructure。'),'message')}`;
@@ -413,7 +420,7 @@ async function action(name,id){
  if(name==='transfer-task'){transferForm(t.ownerId,t.id);return;}
  if(name==='agent-config'){agentConfig(t);return;}
  if(name==='invite'){if(t.executionMode==='document')await ensureLocalClient('taskExecution');showInvite(t);return;}
- if(name==='launch-project'){const own=p?.tasks.find(t=>t.ownerId===data.user.id&&t.status!=='done');if(!own)throw new Error(uiText('当前账号暂无待执行任务，请先分配任务后启动'));if(own.executionMode==='document')await ensureLocalClient('taskExecution');showInvite(own);return;}
+ if(name==='launch-project'){const tasks=p.tasks.filter(t=>t.ownerId===data.user.id&&t.status!=='done');if(tasks.length>1){openModal(uiText('接入我的任务'),uiText('任务'),'<div class="modal-body actions">'+tasks.map(t=>btn('#'+t.number+' · '+esc(t.title),'invite',t.id)).join('')+'</div>');return;}const own=tasks[0];if(!own)throw new Error(uiText('当前账号暂无待执行任务，请先分配任务后启动'));if(own.executionMode==='document')await ensureLocalClient('taskExecution');showInvite(own);return;}
  if(name==='copy-invite'){await copyText(lastInvite.url);toast(uiText('已复制接入链接'));return;}
  if(name==='copy-command'){await copyText(`node bridge.mjs join --url ${quotePowerShell(lastInvite.url)} --path ${quotePowerShell(lastInvite.localPath)}`);toast(uiText('已复制接入命令'));return;}
  if(name==='add-report'){formModal(uiText('记录一步总结'),uiText('只记录完成内容与结果，不提交完整模型对话或凭证。'),'report',area(uiText('Markdown 总结'),'markdown',uiText('# 本步总结\n\n## 已完成\n\n## 涉及文件\n\n## 验证结果\n\n## 下一步\n')),`data-task="${t.id}"`);return;}
@@ -451,7 +458,11 @@ document.addEventListener('change',async e=>{
  if(typeof updateCenterChange==='function'&&updateCenterChange(e))return;
  if(e.target.dataset?.taskStatus){
   const control=e.target,id=control.dataset.taskStatus,t=project()?.tasks.find(task=>task.id===id);if(!t){toast(uiText('任务已变化，请刷新后重试'));return;}const previous=t.status;if(control.value===previous)return;control.disabled=true;
-  try{await api(endpoint('/tasks/'+id),'PATCH',{status:control.value});await refresh();if(detailId===id&&$('#modal').open)showDetail(id,true);toast(uiText('任务状态已更新'));}catch(error){control.value=previous;toast(error.message);}finally{control.disabled=false;}return;
+  if(control.value==='done'&&previous!=='review'){
+   control.value=previous;control.disabled=false;
+   formModal(studioLanguage==='en'?'Close without review':'跳过审核并关闭任务',esc(t.title),'close-task',area(studioLanguage==='en'?'Reason for closing':'关闭原因','reason'),`data-task="${esc(id)}" data-previous="${esc(previous)}"`,uiText('已完成'));return;
+  }
+  try{await api(endpoint('/tasks/'+id),'PATCH',{status:control.value,expectedStatus:previous});await refresh();if(detailId===id&&$('#modal').open)showDetail(id,true);toast(uiText('任务状态已更新'));}catch(error){control.value=previous;toast(error.message);}finally{control.disabled=false;}return;
  }
 
  if(e.target.name==='outputImages'){const form=e.target.closest('form');addOutputImages(form,Array.from(e.target.files||[]));e.target.value='';return;}
@@ -521,6 +532,7 @@ document.addEventListener('submit',async e=>{
   if(kind==='password'){if(values.newPassword!==values.confirmPassword)throw new Error(uiText('两次输入的新密码不一致'));await api('/account/password','POST',values);}
   if(kind==='project'){if(!form.dataset.createdId){const result=await api('/projects','POST',values);form.dataset.createdId=result.id;}projectId=form.dataset.createdId;await uploadFiles(form,`/projects/${projectId}/resources`);page='materials';}
   if(kind==='task'){if(!form.dataset.createdId){const result=await api(endpoint('/tasks'),'POST',{...values,parentId:form.dataset.parent||null});form.dataset.createdId=result.id;}await uploadFiles(form,endpoint(`/tasks/${form.dataset.createdId}/resources`));page='tasks';}
+  if(kind==='close-task'){await api(endpoint('/tasks/'+form.dataset.task),'PATCH',{status:'done',reason:values.reason,expectedStatus:form.dataset.previous});$('#modal').close();await refresh();toast(uiText('任务状态已更新'));return;}
   if(kind==='task-edit'){const result=await api(endpoint('/tasks/'+form.dataset.task+'/definition'),'PATCH',{...values,editVersion:Number(form.dataset.editVersion),expectedAssignmentVersion:Number(form.dataset.assignmentVersion)});form.dataset.editVersion=result.editVersion;form.dataset.assignmentVersion=result.assignmentVersion;await uploadFiles(form,endpoint('/tasks/'+form.dataset.task+'/resources'));reopen=true;}
   if(kind==='delivery')await submitDelivery(form,values);
   if(kind==='delivery-response'){await api(endpoint('/deliveries/'+form.dataset.delivery+'/response'),'PATCH',{...values,decision:form.dataset.decision});$('#modal').close();await refresh();if(form.dataset.decision==='accept')await syncReceivedDeliveries();else toast(uiText('已拒绝交接，处理记录保留'));return;}

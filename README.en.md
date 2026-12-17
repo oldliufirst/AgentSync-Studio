@@ -31,9 +31,22 @@ Platform and project administrators can use the following tools in projects they
 | `delete_task` | `projectId`, `taskId`, `confirm` | Move a task and its remaining descendants to the recycle bin. |
 | `list_recycled_tasks` | `projectId` | Return `tasks` with IDs, numbers, titles, parent IDs, owners, statuses and deletion times. |
 | `restore_task` | `projectId`, `taskId` | Restore a task and descendants deleted with it. Restore a deleted parent first. |
-| `purge_task` | `projectId`, `taskId`, `confirm` | Permanently delete a recycled task and all descendants, including those deleted separately. This cannot be undone. |
 
-Both deletion tools require the exact current task title in `confirm`. To continue working on an existing task, use `resume_task`.
+Permanent deletion requires separate confirmation in the admin recycle bin. Moving a task to the bin requires the exact current task title in `confirm`. To continue working on an existing task, use `resume_task`.
+
+## Upgrading to 0.0.7
+
+The Windows client protects local MCP credentials with current-user DPAPI. Update clients sharing a credential before its first read migrates it in the private directory. Password changes revoke MCP tokens. For `edit_task`, copy editVersion and assignmentVersion from `list_tasks` to data.editVersion and data.expectedAssignmentVersion. Admins must give a reason to close a task outside review.
+
+Pause writes before upgrading. The new updater snapshots SQLite and referenced uploads into `artifacts/server-update-*/previous-data` when upgrading an existing database. Store backups privately and keep an offline copy. Back up external configuration, workspaces and repositories separately.
+
+```powershell
+node scripts/data-backup.mjs backup data ../studio-backup
+node scripts/data-backup.mjs verify ../studio-backup
+node scripts/data-backup.mjs restore ../studio-backup ../studio-recovered
+```
+
+Use new destination directories under existing parents. Never restore from a partial directory. The updater rehearses startup on a restored copy. It attempts rollback on rehearsal failure or exit before listening. Git rollback keeps the updated branch and checks out the previous revision in detached HEAD mode. If the new server might have accepted writes, the updater preserves the current data for manual reconciliation. Verify sign-in, tasks and files in isolation. Recheck permissions and revoke obsolete credentials before reopening access.
 
 ## Quick start
 
@@ -60,13 +73,13 @@ For an English server terminal, run `$env:AGENTSYNC_LANG='en'` in PowerShell bef
 
 Back up the data directory, including the database and attachments, before upgrading. For a trusted LAN, stop the local server first, run `npm run start:lan`, then choose **Change server** on the other computers. Do not expose the service to the public internet.
 
-For in-app updates, place the installer in `artifacts/desktop-0.0.6/AgentSyncSetup-0.0.6-win-x64.exe` under the server directory. Other APIs work without it. Older internal preview builds may have higher version numbers. The installer blocks downgrades.
+For in-app updates, place the installer in `artifacts/desktop-0.0.7/AgentSyncSetup-0.0.7-win-x64.exe` under the server directory. Other APIs work without it. Older internal preview builds may have higher version numbers. The installer blocks downgrades.
 
 ### Update the server first
 
 Clients check the connected server. Publishing on GitHub alone does not prompt the team to update. In PowerShell 7, run these commands from the server root.
 
-Back up `data` before upgrading. For the first upgrade, ZIP users can verify and copy the revised `Update-Server.ps1` from the 0.0.6 release into the existing server root. For a clean Git checkout, fast-forward to the revision listed on the release page. Run `./Update-Server.ps1 -Version 0.0.6` in the original directory. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
+Back up `data` before upgrading. For the first upgrade, ZIP users can verify and copy the revised `Update-Server.ps1` from the target release into the existing server root. For a clean Git checkout, fast-forward to the revision listed on the release page. Run `./Update-Server.ps1 -Version 0.0.7` in the original directory. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
 
 ```powershell
 # Check the latest stable release while the server is running
@@ -76,7 +89,7 @@ Back up `data` before upgrading. For the first upgrade, ZIP users can verify and
 ./Update-Server.ps1
 ```
 
-Use `-Version 0.0.6` to select a release or `-Port 4310` to specify the listener to check. Downgrades are rejected. A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
+Use `-Version 0.0.7` to select a release or `-Port 4310` to specify the listener to check. Downgrades are rejected. A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
 
 On Windows the updater verifies the listener, project path and running version. After an update, or if the running version is stale, it restarts the server in the background in its original local or LAN mode and verifies both the service and the desktop installer. A synchronized server stays running. Allow for a brief interruption. See `data/deployment` for logs and the process ID.
 

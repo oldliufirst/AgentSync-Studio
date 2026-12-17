@@ -737,7 +737,7 @@ const studioEnglish = {
   "起止日期": "Date of commencement",
   "还没有协作记录": "There's no record of collaboration.",
   "讨论": "Discussion",
-  "修改密码会撤销其他网页登录会话和已有 Agent 凭证。": "Changing your password ends other sessions and revokes existing agent credentials.",
+  "修改密码会撤销其他网页登录会话、Agent 凭证和 MCP 令牌，请重新连接。": "Changing your password ends other sessions and revokes agent credentials and MCP tokens. Reconnect afterward.",
   "管理当前账号的登录密码。": "Manage your sign-in password.",
   "账号设置": "Account settings",
   "请刷新页面以加载最新功能。": "Please refresh the page to load the latest feature.",

@@ -33,9 +33,24 @@
 | `delete_task` | `projectId`、`taskId`、`confirm` | 将任务和尚未删除的子任务移入回收站。 |
 | `list_recycled_tasks` | `projectId` | 返回 `tasks`，包含任务 ID、编号、标题、父任务 ID、负责人、状态和删除时间。 |
 | `restore_task` | `projectId`、`taskId` | 恢复任务及同批删除的子任务。若父任务仍在回收站，请先恢复父任务。 |
-| `purge_task` | `projectId`、`taskId`、`confirm` | 永久删除回收站中的任务及全部子任务，包括之前单独删除的子任务。操作无法撤销。 |
 
-两种删除操作都要求 `confirm` 与当前完整任务标题完全一致。继续处理已有任务请用 `resume_task`。
+永久删除请由管理员在回收站中单独确认。MCP 仅支持移入回收站，要求 `confirm` 与当前完整任务标题完全一致。继续处理已有任务请用 `resume_task`。
+
+## 0.0.7 升级注意事项
+
+Windows 本机 MCP 凭据由当前 Windows 用户的 DPAPI 保护。默认私有目录的旧凭据在新版首次读取时迁移。请先更新共用同一凭据的客户端，再重新加载 MCP。修改密码会撤销原 MCP 令牌。调用 `edit_task` 前请从 `list_tasks` 读取最新版本，在 data 中传入 editVersion 并将 assignmentVersion 填入 expectedAssignmentVersion。管理员跳过审核直接关闭任务时需说明原因。
+
+新版更新脚本在升级已有数据库前生成 `artifacts/server-update-*/previous-data`。快照包括 SQLite 数据和引用的上传文件，不包括工作区、远端仓库、安装包和外部配置。请在限制访问的目录保管备份，另存离线副本。失败时保留的 .partial-* 目录不可用于恢复。
+
+在服务端根目录运行以下命令。目标父目录需已存在，目标目录必须是新目录。
+
+```powershell
+node scripts/data-backup.mjs backup data ../studio-backup
+node scripts/data-backup.mjs verify ../studio-backup
+node scripts/data-backup.mjs restore ../studio-backup ../studio-recovered
+```
+
+升级前暂停写入。恢复时先隔离旧服务，把恢复目录作为匹配版本后端的 data 目录，在本机核验登录、任务和附件。恢复会回到快照时的权限及凭据状态，重新核对并撤销失效授权后再开放访问。升级脚本会在独立副本上演练恢复和启动。演练失败或新进程在监听前退出时，脚本尝试恢复原程序和原运行状态。Git 部署回退至原提交的分离 HEAD。若新版可能已接收写入，脚本保留现场并停止，请人工核对增量数据再恢复。
 
 ## 快速开始
 
@@ -71,7 +86,7 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 
 客户端只向当前连接的服务端检查更新。GitHub 发布新版后，管理员可以决定团队何时升级。请在服务端根目录用 PowerShell 7 运行以下命令。
 
-每次升级前先备份 `data`。首次从早期版本接入时，ZIP 用户可从 0.0.6 发布页下载并校验新版 `Update-Server.ps1`，放在原服务端根目录。Git 用户请确认工作区干净并快进到发布页标明的修订提交。然后在原目录运行 `./Update-Server.ps1 -Version 0.0.6`。已安装原版 0.0.4 的 ZIP 用户如需完整的平滑停止支持，请先停服，再用修订版后端包覆盖程序文件，保留原 `data` 和 `artifacts`。
+每次升级前先备份 `data`。首次从早期版本接入时，ZIP 用户可从目标版本发布页下载并校验新版 `Update-Server.ps1`，放在原服务端根目录。Git 用户请确认工作区干净并快进到发布页标明的修订提交。然后在原目录运行 `./Update-Server.ps1 -Version 0.0.7`。已安装原版 0.0.4 的 ZIP 用户如需完整的平滑停止支持，请先停服，再用修订版后端包覆盖程序文件，保留原 `data` 和 `artifacts`。
 
 ~~~powershell
 # 仅检查正式版，可在服务运行时执行
@@ -81,7 +96,7 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 ./Update-Server.ps1
 ~~~
 
-要统一到指定版本，可用 `./Update-Server.ps1 -Version 0.0.6` 代替第二条命令。自定义监听端口时加上 `-Port 端口号`，默认检查 4310。脚本会拒绝降级。
+要统一到指定版本，可用 `./Update-Server.ps1 -Version 0.0.7` 代替第二条命令。自定义监听端口时加上 `-Port 端口号`，默认检查 4310。脚本会拒绝降级。
 
 - Git 源码部署要求工作区干净，按官方版本标签快进。解压包部署会先在 `artifacts/server-update-*/previous` 备份即将覆盖的文件。两种方式都保留 `data`。
 - 脚本校验 GitHub 正式版附件的 SHA256，将同版本 Windows 安装包放到服务端。版本已一致时也能补齐缺失的安装包。
@@ -98,7 +113,7 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 npm run build:desktop
 ~~~
 
-安装包和 SHA256 回执生成在 artifacts/desktop-0.0.6/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
+安装包和 SHA256 回执生成在 artifacts/desktop-0.0.7/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
 
 ## 目录与验证
 

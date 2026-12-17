@@ -8,7 +8,7 @@ import {after,before,test} from 'node:test';
 import {createApp} from '../server.mjs';
 import {createLocalMcp} from '../lib/local-mcp.mjs';
 
-const names=['delete_task','list_recycled_tasks','restore_task','purge_task'];
+const names=['delete_task','list_recycled_tasks','restore_task'];
 const password=randomUUID();
 let app,origin,admin;
 
@@ -37,7 +37,7 @@ async function login(username){
   const login=await post('/api/login',{username,password});
   const cookie=login.headers.get('set-cookie').split(';')[0];
   const {body:{token}}=await post('/api/mcp/tokens',{}, {cookie});
-  return {token,...client(message=>post('/mcp',message,{Authorization:'Bearer '+token}))};
+  return {cookie,token,...client(message=>post('/mcp',message,{Authorization:'Bearer '+token}))};
 }
 async function project(code){
   const {id}=await admin.call('create_project',{data:{code,name:code,description:'Test project',rules:'Test rules'}});
@@ -55,6 +55,39 @@ before(async()=>{
   admin=await login('admin');
 });
 after(()=>app.close());
+
+test('edits require both current versions and reject stale changes',async()=>{
+  const scope=await project('EDIT'),target=await task(scope,'original');
+  const [row]=(await admin.call('list_tasks',scope)).tasks;
+  const data={title:'changed',editVersion:row.editVersion,expectedAssignmentVersion:row.assignmentVersion};
+  await admin.call('edit_task',{...target,data:{title:'missing'}},true);
+  await admin.call('edit_task',{...target,data:{...data,expectedAssignmentVersion:0}},true);
+  await admin.call('edit_task',{...target,data});
+  await admin.call('edit_task',{...target,data:{...data,title:'stale'}},true);
+  assert.equal((await admin.call('list_tasks',scope)).tasks[0].title,'changed');
+});
+
+test('closing outside review requires a reason and normal review still works',async()=>{
+  const target=await task(await project('CLOSE'),'status');
+  const move=(status,reason,err=false)=>admin.call('set_task_status',{...target,status,reason},err);
+  await admin.call('set_task_status',{...target,status:'review',expectedStatus:'active'},true);
+  await move('done',' ',true);
+  await move('done','withdrawn');
+  await move('active');
+  await move('review');
+  await move('done');
+});
+
+test('password change revokes old MCP and login sessions',async()=>{
+  await admin.call('create_account',{data:{username:'rotate',name:'Rotate',password,accountType:'member'}});
+  const {cookie,token}=await login('rotate');
+  const changed=await post('/api/account/password',{oldPassword:password,newPassword:randomUUID()},{cookie});
+  const state=c=>fetch(origin+'/api/state',{headers:{cookie:c}});
+  assert.equal((await state(cookie)).status,401);
+  assert.equal((await state(changed.headers.get('set-cookie').split(';')[0])).status,200);
+  const response=await fetch(origin+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/list'})});
+  assert.equal(response.status,401);
+});
 
 test('HTTP MCP enforces title confirmation, recycle state and deletion batches',async()=>{
   const scope=await project('BATCH');
@@ -81,7 +114,10 @@ test('HTTP MCP enforces title confirmation, recycle state and deletion batches',
   await admin.call('delete_task',confirmed);
   await admin.call('purge_task',parent,true);
   await admin.call('purge_task',{...parent,confirm:'子任务'},true);
-  assert.equal((await admin.call('purge_task',confirmed)).count,3);
+  await admin.call('purge_task',confirmed,true);
+  assert.equal((await recycled()).length,3);
+  const response=await fetch(origin+'/api/projects/'+scope.projectId+'/tasks/'+parent.taskId+'/purge',{method:'DELETE',headers:{cookie:admin.cookie,'Content-Type':'application/json'},body:JSON.stringify(confirmed)});
+  assert.equal((await response.json()).count,3);
   assert.deepEqual(await recycled(),[]);
   await admin.call('restore_task',parent,true);
 });
@@ -109,7 +145,7 @@ test('project admins are limited to their projects and members cannot discover o
   }
 });
 
-test('local MCP forwards all four tools, advertises risk and enforces the bound project',async t=>{
+test('local MCP forwards reversible tools, advertises risk and enforces the bound project',async t=>{
   const scope=await project('LOCAL'),other=await project('FOREIGN');
   const target=await task(scope,'本机测试'),confirmed={...target,confirm:'本机测试'};
   const {id:accountId}=await admin.call('get_identity');
@@ -138,7 +174,9 @@ test('local MCP forwards all four tools, advertises risk and enforces the bound 
     assert.equal((await local.call('list_recycled_tasks',scope)).tasks[0].id,target.taskId);
     await local.call('restore_task',target);
     await local.call('delete_task',confirmed);
-    assert.equal((await local.call('purge_task',confirmed)).count,1);
+    assert.ok(!capabilities.includes('purge_task')&&!tools.some(t=>t.name==='purge_task'));
+    await local.call('purge_task',confirmed,true);
+    await local.call('restore_task',target);
     assert.deepEqual((await local.call('list_recycled_tasks',scope)).tasks,[]);
   }finally{
     if(previous===undefined)delete process.env.AGENTSYNC_HOME;

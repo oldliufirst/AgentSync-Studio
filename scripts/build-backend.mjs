@@ -7,6 +7,7 @@ import {clientVersion} from '../lib/client-version.mjs';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
 const files={};
+files['scripts/data-backup.mjs']=readFileSync(join(root,'scripts/data-backup.mjs'));
 files['Update-Server.ps1']=readFileSync(join(root,'Update-Server.ps1'));
 const tracked=execFileSync('git',['ls-files','-z','--','lib','agent-plugin','client','scripts/*.ps1','scripts/repository-*.mjs','scripts/serve-team.mjs'],{cwd:root,encoding:'utf8'}).split('\0').filter(Boolean);
 if(!tracked.includes('lib/domain.mjs'))throw Error('请从 Git 工作区构建');

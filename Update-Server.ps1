@@ -90,7 +90,7 @@ function Get-RunningBackend {
     return [pscustomobject]@{ Process=$process; Node=$info.ExecutablePath; Entry=$entry; IP=$ip; Record=$record; Version=$health.version }
 }
 
-function Restart-Backend($Previous) {
+function Stop-VerifiedBackend($Previous) {
     $live = Get-RunningBackend
     if (!$live -or $Previous.Process.HasExited -or $live.Process.Id -ne $Previous.Process.Id) {
         throw '服务进程已变化，请重新检查。 / Server changed during update. Check again.'
@@ -100,9 +100,6 @@ function Restart-Backend($Previous) {
     Assert-LocalPath $pidFile
     Assert-LocalPath $request
     [IO.Directory]::CreateDirectory($deployment) | Out-Null
-    $log = Join-Path $deployment ("backend-$Port-" + [guid]::NewGuid().ToString('N'))
-    $arguments = '"' + $live.Entry + '"'
-    if ($live.IP) { $arguments += ' ' + $live.IP }
     Write-Host "正在重启服务端 / Restarting server on port $Port"
     if ($live.Record) {
         Set-Content -LiteralPath $request -Value $live.Record.token -Encoding ascii
@@ -113,6 +110,12 @@ function Restart-Backend($Previous) {
         Stop-Process -InputObject $live.Process -ErrorAction Stop
     }
     if (!$live.Process.WaitForExit(30000)) { throw '服务未在 30 秒内退出。 / Timed out waiting for server shutdown.' }
+}
+function Start-VerifiedBackend($live, $expectedVersion, $expectedInstaller) {
+    $pidFile = Join-Path $deployment 'backend.pid'
+    $log = Join-Path $deployment ("backend-$Port-" + [guid]::NewGuid().ToString('N'))
+    $arguments = '"' + $live.Entry + '"'
+    if ($live.IP) { $arguments += ' ' + $live.IP }
     $oldEnv = @{}
     try {
         $settings = @{PORT="$Port";HOST='127.0.0.1'}
@@ -125,6 +128,7 @@ function Restart-Backend($Previous) {
             [Environment]::SetEnvironmentVariable($key,$settings[$key])
         }
         $started = Start-Process -FilePath $live.Node -WorkingDirectory $root -ArgumentList $arguments -WindowStyle Hidden -PassThru -RedirectStandardOutput "$log.stdout.log" -RedirectStandardError "$log.stderr.log"
+        $script:candidate = $started
     } finally {
         foreach ($key in $oldEnv.Keys) { [Environment]::SetEnvironmentVariable($key,$oldEnv[$key]) }
     }
@@ -134,13 +138,17 @@ function Restart-Backend($Previous) {
         if ($started.HasExited) { break }
         try {
             $health = Invoke-RestMethod -Uri "$origin/api/health" -NoProxy -DisableKeepAlive -MaximumRedirection 0 -TimeoutSec 2
-            $desktopInfo = Invoke-RestMethod -Uri "$origin/api/client/desktop-release" -NoProxy -DisableKeepAlive -MaximumRedirection 0 -TimeoutSec 3
+            $script:wasListening = $true
+            if ($expectedInstaller) {
+                $desktopInfo = Invoke-RestMethod -Uri "$origin/api/client/desktop-release" -NoProxy -DisableKeepAlive -MaximumRedirection 0 -TimeoutSec 3
+                if ($desktopInfo.version -ne $expectedVersion -or $desktopInfo.sha256 -ne $expectedInstaller) { continue }
+            }
         } catch { continue }
-        if ($health.ok -and $health.version -eq $target -and $desktopInfo.version -eq $target -and $desktopInfo.sha256 -eq $setupHash) {
+        if ($health.ok -and $health.version -eq $expectedVersion) {
             $active = Get-RunningBackend
             if ($active.Process.Id -ne $started.Id -or $active.IP -ne $live.IP) { break }
             Set-Content -LiteralPath $pidFile -Value $started.Id -Encoding ascii
-            Write-Host "服务和客户端更新已验证 / Backend and desktop release verified: $target (PID $($started.Id))"
+            Write-Host "服务已验证 / Backend verified: $expectedVersion (PID $($started.Id))"
             return
         }
     } while ([DateTime]::UtcNow -lt $deadline)
@@ -162,7 +170,7 @@ if ($Check) {
     return
 }
 if (!$upgrade -and !$needSetup) {
-    if ($restart) { Restart-Backend $running }
+    if ($restart) { Stop-VerifiedBackend $running; Start-VerifiedBackend $running $target $setupHash }
     else { Write-Host '已是最新版。 / Already up to date.' }
     return
 }
@@ -208,17 +216,50 @@ if (!$source -and $upgrade) {
     if ($LASTEXITCODE -ne 0) { throw '后端语法检查失败。 / Backend syntax check failed.' }
 }
 
+$copied = [Collections.Generic.List[string]]::new()
+$backup = Join-Path $stage 'previous'
+$snapshot = $null
+$merged = $false
+$replacedInstaller = $false
+$attemptedStart = $false
+$script:candidate = $null
+$script:wasListening = $false
+if ($restart) { Stop-VerifiedBackend $running }
+try {
+if ($upgrade -and (Test-Path -LiteralPath (Join-Path $root 'data/studio.sqlite'))) {
+    $backupTool = Join-Path $root 'scripts/data-backup.mjs'
+    if (!(Test-Path -LiteralPath $backupTool)) {
+        if ($source) {
+            $toolsZip = Join-Path $stage 'backup-tools.zip'
+            git -C $root archive --format=zip "--output=$toolsZip" $commit lib scripts/data-backup.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot extract backup tools.' }
+            $expanded = Join-Path $stage 'backup-tools'
+            Expand-Archive -LiteralPath $toolsZip -DestinationPath $expanded
+        }
+        $backupTool = Join-Path $expanded 'scripts/data-backup.mjs'
+    }
+    if (!(Test-Path -LiteralPath $backupTool)) { throw 'Missing scripts/data-backup.mjs. Update the checkout and backup tool together.' }
+    $snapshot = Join-Path $stage 'previous-data'
+    node $backupTool backup (Join-Path $root 'data') $snapshot
+    if ($LASTEXITCODE -ne 0) { throw '数据备份失败，更新已停止。 / Data backup failed. Update stopped.' }
+    Write-Host "数据恢复点 / Data snapshot: $snapshot"
+}
+
 # A different version's installer is never advertised by the running server.
 if ($needSetup) {
     [IO.Directory]::CreateDirectory($desktop) | Out-Null
     if (Test-Path -LiteralPath $installer) {
         Copy-Item -LiteralPath $installer -Destination (Join-Path $stage 'previous-installer.exe')
     }
+    $replacedInstaller = $true
     Copy-Item -LiteralPath $download -Destination $installer
 }
 if ($upgrade -and $source) {
+    $oldCommit = git -C $root rev-parse HEAD
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine previous revision.' }
     git -C $root merge --ff-only $commit
     if ($LASTEXITCODE -ne 0) { throw 'Git 更新失败。 / Git update failed.' }
+    $merged = $true
 } elseif ($upgrade) {
     $backup = Join-Path $stage 'previous'
     Write-Host "原后端文件备份位置 / Previous backend files: $backup"
@@ -230,19 +271,78 @@ if ($upgrade -and $source) {
             Copy-Item -LiteralPath $dest -Destination $old
         }
     }
-    try {
-        foreach ($name in $names) {
-            $dest = Join-Path $root $name
-            [IO.Directory]::CreateDirectory((Split-Path -Parent $dest)) | Out-Null
-            Copy-Item -LiteralPath (Join-Path $expanded $name) -Destination $dest
-        }
-    } catch {
-        foreach ($name in $names) {
-            $old = Join-Path $backup $name
-            if (Test-Path -LiteralPath $old) { Copy-Item -LiteralPath $old -Destination (Join-Path $root $name) }
-        }
-        throw
+    foreach ($name in $names) {
+        $dest = Join-Path $root $name
+        [IO.Directory]::CreateDirectory((Split-Path -Parent $dest)) | Out-Null
+        $copied.Add($name)
+        Copy-Item -LiteralPath (Join-Path $expanded $name) -Destination $dest
     }
 }
-if ($restart) { Restart-Backend $running }
+if ($upgrade) {
+    # Validate migrations on a disposable copy, never on the operator's database.
+    $trial = Join-Path $stage 'trial'
+    if ($snapshot) {
+        node (Join-Path $root 'scripts/data-backup.mjs') restore $snapshot $trial
+        if ($LASTEXITCODE -ne 0) { throw 'Restore rehearsal failed.' }
+    }
+    $startupProbe = @'
+import {pathToFileURL} from 'node:url';
+import {join} from 'node:path';
+const [root,dir,version]=process.argv.slice(1);
+const {createApp}=await import(pathToFileURL(join(root,'server.mjs')));
+const app=createApp({dbPath:join(dir,'studio.sqlite'),uploadDir:join(dir,'uploads'),initialPassword:crypto.randomUUID()});
+try {
+ await new Promise((ok,fail)=>app.server.once('error',fail).listen(0,'127.0.0.1',ok));
+ const health=await (await fetch('http://127.0.0.1:'+app.server.address().port+'/api/health')).json();
+ if(!health.ok||health.version!==version)throw Error('Candidate failed health check');
+} finally { await app.close(); }
+'@
+    node --input-type=module -e $startupProbe $root $trial $target
+    if ($LASTEXITCODE -ne 0) { throw '新版启动演练失败。 / Startup rehearsal failed.' }
+}
+if ($restart) { $attemptedStart = $true; Start-VerifiedBackend $running $target $setupHash }
 else { Write-Host "已更新，服务原先未运行，请按原方式启动。 / Updated to $target. Server was stopped. Start it in the usual mode." }
+} catch {
+    $failure = $_
+    $startupRecord = Join-Path $deployment "server-$Port.json"
+    if ($attemptedStart -and (Test-Path -LiteralPath $startupRecord)) {
+        $boot = Get-Content -Raw -LiteralPath $startupRecord | ConvertFrom-Json
+        if ($boot.pid -eq $script:candidate.Id) { $script:wasListening = $true }
+    }
+    if ($attemptedStart -and (!$script:candidate -or !$script:candidate.HasExited -or $script:wasListening)) {
+        throw "新版可能已经接收写入，保留现场和恢复点。 / Server may have accepted writes. Preserved files: $stage. $failure"
+    }
+    if ($attemptedStart -and $snapshot) {
+        $recovered = Join-Path $stage 'recovered'
+        node (Join-Path $root 'scripts/data-backup.mjs') restore $snapshot $recovered
+        if ($LASTEXITCODE -ne 0) { throw "Recovery verification failed. $stage" }
+        foreach ($file in 'studio.sqlite-wal','studio.sqlite-shm','studio.sqlite') {
+            $path = Join-Path $root "data/$file"
+            Assert-LocalPath $path
+            if (Test-Path -LiteralPath $path) { Move-Item -LiteralPath $path -Destination (Join-Path $stage "failed-$file") }
+        }
+        Move-Item -LiteralPath (Join-Path $recovered 'studio.sqlite') -Destination (Join-Path $root 'data/studio.sqlite')
+    }
+    if ($merged) {
+        git -C $root switch --detach $oldCommit
+        if ($LASTEXITCODE -ne 0) { throw "Git rollback failed. $stage" }
+        Write-Warning "Restored detached HEAD at $oldCommit. The original branch still points to $commit."
+    }
+    foreach ($name in $copied) {
+        $dest = Join-Path $root $name
+        $old = Join-Path $backup $name
+        if (Test-Path -LiteralPath $old) { Copy-Item -LiteralPath $old -Destination $dest }
+        elseif (Test-Path -LiteralPath $dest) {
+            $failed = Join-Path $stage "failed/$name"
+            [IO.Directory]::CreateDirectory((Split-Path -Parent $failed)) | Out-Null
+            Move-Item -LiteralPath $dest -Destination $failed
+        }
+    }
+    if ($replacedInstaller) {
+        $old = Join-Path $stage 'previous-installer.exe'
+        if (Test-Path -LiteralPath $old) { Copy-Item -LiteralPath $old -Destination $installer }
+        elseif (Test-Path -LiteralPath $installer) { Move-Item -LiteralPath $installer -Destination (Join-Path $stage 'failed-installer.exe') }
+    }
+    if ($restart) { Start-VerifiedBackend $running $current $null }
+    throw $failure
+}
