@@ -47,6 +47,98 @@ import {claimIntegrationExecution,checkIntegrationExecution,releaseIntegrationEx
 
 const root=dirname(fileURLToPath(import.meta.url));
 const digest = text=>createHash('sha256').update(text).digest('hex');
+
+// Projects without a saved graph still use the original six task assignment IDs.
+const defaultFlowNames=[['login','登录'],['lobby','游戏大厅'],['match','匹配组队'],['battle','局内战斗'],['result','对局结算'],['end','游戏结束']];
+function flowNames(graph){
+  const names=new Map(graph?.nodes.map(n=>[n.id,n.name])??defaultFlowNames);
+  names.set(null,'未指定');
+  return names;
+}
+function validateFlowGraph(input,version,previousNodes=[]){
+  if(!Array.isArray(input.nodes)||input.nodes.length>300||!Array.isArray(input.edges)||input.edges.length>1500)fail('流程图需提供节点和连线列表，最多 300 个节点和 1500 条连线');
+  const ids=new Set(),links=new Set();
+  const completion=new Map(previousNodes.map(n=>[n.id,n.completed]));
+  const nodes=input.nodes.map(item=>{
+    const {id,x,y}=item??{};
+    if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(id)||ids.has(id))fail('流程节点编号无效或重复');
+    if(![x,y].every(n=>Number.isInteger(n)&&Math.abs(n)<=10_000_000))fail('节点坐标必须是 -10,000,000 到 10,000,000 之间的整数');
+    const name=required(item.name,'流程节点名称',64);
+    if(/[\x00-\x1f\x7f]/.test(name))fail('流程节点名称不能包含控制字符');
+    // Older clients omit completion when they move or rename a node.
+    const {completed=completion.get(id)}=item;
+    if(completed!==undefined&&typeof completed!=='boolean')fail('流程节点完成状态必须是布尔值');
+    ids.add(id);
+    return completed===undefined?{id,name,x,y}:{id,name,x,y,completed};
+  });
+  const edges=input.edges.map(item=>{
+    const {from,to}=item??{};
+    if(!ids.has(from)||!ids.has(to)||from===to)fail('连线必须指向另一个有效节点');
+    const key=from+'>'+to;
+    if(links.has(key))fail('请勿重复连线');
+    links.add(key);
+    const edge={from,to};
+    for(const field of ['fromSide','toSide']){
+      if(!Object.hasOwn(item,field))continue;
+      if(!['top','bottom','left','right'].includes(item[field]))fail('连线端点方向无效');
+      edge[field]=item[field];
+    }
+    return edge;
+  });
+
+  return {version,nodes,edges};
+}
+function updateTaskFlow(project,actor,input){
+  const version=project.taskFlow?.version??0;
+  const {node,changes,expectedVersion,restoreAssignments}=input;
+  const editGraph=input.nodes!==undefined||input.edges!==undefined;
+  const restoring=restoreAssignments!==undefined;
+  if(editGraph||restoring||expectedVersion!==undefined){
+    if(!Number.isSafeInteger(expectedVersion)||expectedVersion<0)fail('请提供有效的流程图版本');
+    if(expectedVersion!==version)fail('流程图已变化，请刷新后重试',409);
+  }
+  if((editGraph||restoring)&&(node!==undefined||changes!==undefined))fail('请分别保存流程图和任务归属');
+  const graph=editGraph?validateFlowGraph(input,version+1,project.taskFlow?.nodes):project.taskFlow;
+  const before=flowNames(project.taskFlow),after=editGraph?flowNames(graph):before;
+
+  // Validate the complete transition before changing either the graph or a task.
+  const requested=restoring?restoreAssignments:editGraph?[]:changes;
+  if(!Array.isArray(requested)||(!editGraph&&!requested.length))fail('流程节点或任务列表无效');
+  const assignments=new Map();
+  if(requested.length){
+    const tasks=new Map(project.tasks.filter(t=>!t.deletedAt).map(t=>[t.id,t]));
+    for(const change of requested){
+      const target=restoring?change?.node:node;
+      if(!after.has(target))fail('流程节点无效');
+      const task=tasks.get(change?.id);
+      if(!task)fail('任务不存在或已删除',404);
+      if(assignments.has(task))fail('任务重复');
+      if((task.flowNode??null)!==change.expected)fail('任务归属已变化，请刷新后重试',409);
+      assignments.set(task,target);
+    }
+  }
+  // Also clear recycled tasks, but the caller only sees active assignments.
+  const detached=editGraph?project.tasks.filter(t=>!after.has(t.flowNode??null)):[];
+  const {expectedRemovedTasks=restoring?[]:undefined}=input;
+  if(expectedRemovedTasks!==undefined){
+    if(!Array.isArray(expectedRemovedTasks))fail('解除关联的任务列表无效');
+    const visible=new Set(detached.filter(t=>!t.deletedAt).map(t=>t.id));
+    if(expectedRemovedTasks.length!==visible.size||!expectedRemovedTasks.every(id=>visible.delete(id)))fail('节点下的任务已变化，请刷新后重试',409);
+  }
+  for(const task of detached)if(!assignments.has(task))assignments.set(task,null);
+  for(const [task,target] of assignments){
+    const previous=task.flowNode??null;
+    if(previous===target)continue;
+    if(!task.deletedAt)event(project,actor,'任务流程调整',before.get(previous)+' → '+after.get(target),task.id);
+    task.flowNode=target;
+  }
+  if(editGraph){
+    project.taskFlow=graph;
+    event(project,actor,'流程图更新',`${graph.nodes.length} 个节点 · ${graph.edges.length} 条连线`);
+  }
+  return graph?.version??0;
+}
+
 export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','studio.sqlite'),uploadDir=join(root,'data','uploads'),maxUploadBytes=512*1024*1024,nodeAutoReport=process.env.AGENTSYNC_NODE_AUTO_REPORT!=='0'}={}) {
   const clientFiles=clientSources(root),agentPanel=readFileSync(join(root,'client','agent-panel.html'),'utf8'),hookPackage=repositoryHookPackage(root);
   const currentPlugin=pluginPackage(Object.fromEntries(Object.entries(clientFiles).filter(([name])=>name.startsWith('agent-plugin/')).map(([name,bytes])=>[name.slice('agent-plugin/'.length),bytes])));
@@ -559,7 +651,7 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         const joined=url.searchParams.get('scope')==='joined';
         const revision=stateRevision+'-'+user.id+'-'+Number(joined);
         if(url.searchParams.get('since')===revision){json(res,200,{unchanged:true});return;}
-        json(res,200,{...publicState(user,joined),revision});return;
+        json(res,200,{...publicState(user,joined),revision,flowAssignmentUndo:true,flowNodeCompletion:true});return;
       }
       if(req.method==='POST'&&route[1]==='projects'&&route.length===2) {
         if(!user.globalAdmin)fail('只有平台管理员可以创建项目',403);
@@ -871,6 +963,11 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         const cutoff=Date.now()-p.retentionDays*86400000;
         const candidates=p.tasks.filter(t=>!t.deletedAt&&t.status==='done'&&!t.handoffs.length&&t.resources.length===0&&t.outputs.length===0).flatMap(t=>t.reports.slice(0,-1).filter(r=>Date.parse(r.at)<cutoff).map(r=>({taskId:t.id,task:t.title,id:r.id,at:r.at,action:'可归档（MVP 仅预览，不自动删除）'})));
         json(res,200,{candidates,protected:'活动任务、最新报告、有交接或资源引用的任务全部保留。'});return;
+      }
+      if(route[3]==='task-flow'&&route.length===4&&req.method==='PATCH'){
+        if(!admin)fail('需要项目管理员权限',403);
+        const version=updateTaskFlow(p,user.id,input);
+        persist();json(res,200,{ok:true,version});return;
       }
       if(route[3]!=='tasks')fail('接口不存在',404);
       if(req.method==='POST'&&route.length===4) {

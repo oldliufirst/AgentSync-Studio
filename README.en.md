@@ -9,6 +9,7 @@
 | Workflow | How AgentSync helps |
 | --- | --- |
 | Plan work | Split tasks, assign owners, set priorities, choose working directories and define acceptance criteria. |
+| Track progress | Switch between the flowchart and task board, link tasks to nodes, and follow active branches. |
 | Start an agent | Connect a project once, then type `@task name` or `@task ID` in a supported agent to load the current requirements and project guidelines. |
 | Resume or hand off | Record completed work, checks, blockers and next steps in a checkpoint. The next conversation or assignee can pick up from that record. |
 | Control access | Connect Git, Subversion (SVN) or Perforce (P4) and assign access by project, repository and directory. |
@@ -34,7 +35,13 @@ Platform and project administrators can use the following tools in projects they
 
 Permanent deletion requires separate confirmation in the admin recycle bin. Moving a task to the bin requires the exact current task title in `confirm`. To continue working on an existing task, use `resume_task`.
 
-## Upgrading to 0.0.7
+## Upgrading to 0.0.8
+
+Upgrade the team server first, then update the Windows clients. Members need to sign in again after the server restarts. Project administrators can edit nodes and links under **Flow & tasks → Flowchart**. Other members can view the chart. Use **Assign tasks** under a node to link existing tasks.
+
+Left-drag on empty space to select nodes, right-drag to pan, and scroll to zoom. Ctrl+C and Ctrl+V copy the selection and its internal links. Tasks stay on the original nodes. Press Delete and confirm to remove selected nodes and their links while keeping the tasks. Use Ctrl+Z to undo the last edit.
+
+**Mark complete** turns a node green without changing task status. When the destination has an active task, its incoming links animate in the direction of the arrows. Links between two completed nodes stay still.
 
 The Windows client protects local MCP credentials with current-user DPAPI. Update clients sharing a credential before its first read migrates it in the private directory. Password changes revoke MCP tokens. For `edit_task`, copy editVersion and assignmentVersion from `list_tasks` to data.editVersion and data.expectedAssignmentVersion. Admins must give a reason to close a task outside review.
 
@@ -73,13 +80,13 @@ For an English server terminal, run `$env:AGENTSYNC_LANG='en'` in PowerShell bef
 
 Back up the data directory, including the database and attachments, before upgrading. For a trusted LAN, stop the local server first, run `npm run start:lan`, then choose **Change server** on the other computers. Do not expose the service to the public internet.
 
-For in-app updates, place the installer in `artifacts/desktop-0.0.7/AgentSyncSetup-0.0.7-win-x64.exe` under the server directory. Other APIs work without it. Older internal preview builds may have higher version numbers. The installer blocks downgrades.
+For in-app updates, place the installer in `artifacts/desktop-0.0.8/AgentSyncSetup-0.0.8-win-x64.exe` under the server directory. Other APIs work without it. Older internal preview builds may have higher version numbers. The installer blocks downgrades.
 
 ### Update the server first
 
 Clients check the connected server. Publishing on GitHub alone does not prompt the team to update. In PowerShell 7, run these commands from the server root.
 
-Back up `data` before upgrading. For the first upgrade, ZIP users can verify and copy the revised `Update-Server.ps1` from the target release into the existing server root. For a clean Git checkout, fast-forward to the revision listed on the release page. Run `./Update-Server.ps1 -Version 0.0.7` in the original directory. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
+Back up `data` before upgrading. For the first upgrade, ZIP users can verify and copy the revised `Update-Server.ps1` from the target release into the existing server root. For a clean Git checkout, fast-forward to the revision listed on the release page. Run `./Update-Server.ps1 -Version 0.0.8` in the original directory. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
 
 ```powershell
 # Check the latest stable release while the server is running
@@ -89,7 +96,7 @@ Back up `data` before upgrading. For the first upgrade, ZIP users can verify and
 ./Update-Server.ps1
 ```
 
-Use `-Version 0.0.7` to select a release or `-Port 4310` to specify the listener to check. Downgrades are rejected. A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
+Use `-Version 0.0.8` to select a release or `-Port 4310` to specify the listener to check. Downgrades are rejected. A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
 
 On Windows the updater verifies the listener, project path and running version. After an update, or if the running version is stale, it restarts the server in the background in its original local or LAN mode and verifies both the service and the desktop installer. A synchronized server stays running. Allow for a brief interruption. See `data/deployment` for logs and the process ID.
 

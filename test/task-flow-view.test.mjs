@@ -1,0 +1,244 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+
+const script=readFileSync(new URL('../public/task-flow.js',import.meta.url),'utf8');
+const page={
+  uiText:s=>s, icon:()=>'', btn:(title,action)=>`<button data-action="${action}">${title}</button>`,
+  esc:s=>String(s).replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;'),
+  data:{user:{id:'viewer'}},states:{active:'进行中'},$:()=>null,draw:()=>{},
+  project:()=>project,localStorage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)}
+};
+const saved=new Map();
+const openView=()=>runInNewContext(script+'\ntaskFlowView',{...page});
+const flow=openView();
+const project={id:'project',code:'GAME',admin:true,tasks:[
+  {id:'task',title:'原有任务',number:1,status:'active',flowNode:'login'}
+]};
+
+test('flow template retains legacy assignments and does not replace a saved empty graph',()=>{
+  const initial=flow.render(project);
+  assert.equal(initial.match(/data-stage=/g).length,6);
+  for(const side of ['top','bottom','left','right']){
+    assert.equal(initial.split(`class="gf-port" data-side="${side}"`).length-1,6);
+  }
+  assert.match(initial,/data-stage="login"[\s\S]*原有任务/);
+  assert.match(initial,/左键框选 · 右键平移 · Ctrl 点击多选/);
+  assert.doesNotMatch(initial,/flow-marquee/);
+  assert.match(initial,/data-from="login" data-to="lobby"/);
+  const empty=flow.render({...project,taskFlow:{version:1,nodes:[],edges:[]}});
+  assert.doesNotMatch(empty,/data-stage=|data-from=/);
+  assert.match(empty,/flow-new/);
+});
+
+test('flow renders saved branches and escapes names without exposing editing to viewers',()=>{
+  const taskFlow={
+    version:3,nodes:[{id:'login',name:'<script>'},{id:'a',name:'路线一'},{id:'b',name:'路线二'}],
+    edges:[{from:'login',to:'a'},{from:'login',to:'b'}]
+  };
+  const view=flow.render({...project,admin:false,taskFlow});
+  assert.doesNotMatch(view,/<script>|flow-(add|new|line|cut|menu|remove|marquee)|draggable="true"|class="gf-port"/);
+  assert.match(view,/&lt;script&gt;/);
+  assert.equal(view.match(/data-from="login"/g).length,2);
+  assert.match(view,/data-action="detail" data-id="task"/);
+});
+
+test('only incoming connections to nodes with active tasks flow, including folded branches',()=>{
+  const view=openView();
+  const nodes=['login','lobby','match','battle'].map(id=>({id,name:id}));
+  const edges=[{from:'login',to:'match'},{from:'lobby',to:'match',fromSide:'bottom',toSide:'top'},
+    {from:'match',to:'battle'},{from:'match',to:'login'}];
+  const tasks=['active','active','done'].map((status,i)=>({...project.tasks[0],id:String(i),status,flowNode:'match'}));
+  const p={...project,taskFlow:{version:1,nodes,edges},tasks};
+  const activeLinks=html=>Array.from(html.matchAll(/data-from="(\w+)" data-to="(\w+)" data-active/g),m=>m.slice(1));
+  const incoming=[['login','match'],['lobby','match']];
+  assert.deepEqual(activeLinks(view.render(p)),incoming);
+  view.action('flow-toggle','match');
+  const folded=view.render({...p,admin:false});
+  assert.deepEqual(activeLinks(folded),incoming);
+  assert.equal(folded.match(/class="gf-stream"/g).length,2);
+  assert.doesNotMatch(folded,/原有任务|data-action="flow-line"/);
+  // Completion is marked separately from task status. Apply the rule per branch.
+  const [login,lobby,match]=nodes;
+  login.completed=true;
+  match.completed=true;
+  assert.deepEqual(activeLinks(view.render(p)),[['lobby','match']]);
+  lobby.completed=true;
+  assert.doesNotMatch(view.render(p),/data-active|gf-stream/);
+  match.completed=false;
+  assert.deepEqual(activeLinks(view.render(p)),incoming);
+  tasks[0].status='done';
+  assert.deepEqual(activeLinks(view.render(p)),incoming);
+  tasks[1].status='blocked';
+  assert.doesNotMatch(view.render(p),/data-active|gf-stream/);
+  tasks[1].status='active';
+  tasks[1].flowNode='battle';
+  assert.deepEqual(activeLinks(view.render(p)),[['match','battle']]);
+  view.action('flow-toggle','match');
+});
+
+async function mountSelection(){
+  const noop=()=>{};
+  function element(){
+    const classes=new Set();
+    return {
+      style:{},offsetHeight:60,focus:noop,setAttribute:noop,removeAttribute:noop,
+      querySelector:()=>null,querySelectorAll:()=>[],closest:()=>null,matches:()=>false,
+      classList:{add:c=>classes.add(c),remove:(...names)=>names.forEach(c=>classes.delete(c)),contains:c=>classes.has(c),
+        toggle:(c,on)=>on?classes.add(c):classes.delete(c)}
+    };
+  }
+  const rect={left:0,top:0,right:1100,bottom:500};
+  const map={...element(),clientWidth:1100,clientHeight:500,clientLeft:0,clientTop:0,
+    getBoundingClientRect:()=>rect,addEventListener:noop,setPointerCapture:noop,releasePointerCapture:noop};
+  const canvas={...element(),append:noop};
+  const items=['login','lobby','match'].map((id,i)=>({id,name:'<'+id+'>',x:48+296*i,y:64}));
+  const cards=items.map(({id})=>{
+    const card={...element(),dataset:{stage:id}};
+    card.closest=s=>['.gf-node','.gf-head,.gf-port'].includes(s)?card:null;
+    card.querySelector=s=>s==='.gf-title'?element():null;
+    return card;
+  });
+  const edges=[{from:'login',to:'lobby',fromSide:'bottom',toSide:'top'},{from:'match',to:'login'},{from:'lobby',to:'match'}];
+  const tasks=items.map(n=>({id:'task-'+n.id,flowNode:n.id}));
+  const p={...project,tasks,taskFlow:{version:1,nodes:items,edges}};
+  const modal={open:false,close(){this.open=false;}};
+  const form={isConnected:true,querySelector:s=>s==='[type=submit]'?element():null};
+  const dom={'.gf-map':map,'.gf-canvas':canvas,'.gf-preview':element(),'.gf-percent':element(),'#modal':modal,'#modal form':form};
+  for(const card of cards)dom[`.gf-map [data-stage="${card.dataset.stage}"]`]=card;
+  const writes=[];
+  const view=runInNewContext(script+'\ntaskFlowView',{
+    ...page,project:()=>p,$:s=>dom[s],CSS:{escape:s=>s},structuredClone,cancelAnimationFrame:noop,
+    data:{...page.data,flowAssignmentUndo:true,flowNodeCompletion:true},crypto:globalThis.crypto,
+    formModal:(title,subtitle,kind,body)=>Object.assign(modal,{open:true,title,body}),
+    document:{createElement:()=>({style:{},remove:noop})},endpoint:s=>s,refresh:noop,toast:noop,
+    api:async(path,method,body)=>{
+      writes.push(body);
+      return p.taskFlow={version:body.expectedVersion+1,nodes:body.nodes,edges:body.edges};
+    }
+  });
+  view.mount(p);
+  const pointer=(x,y,target=canvas)=>({clientX:x,clientY:y,target,isPrimary:true,button:0,pointerId:1,preventDefault:noop});
+  map.onpointerdown(pointer(590,155));
+  map.onpointermove(pointer(28,35));
+  await map.onpointerup(pointer(28,35));
+  assert.deepEqual(cards.map(c=>c.classList.contains('gf-selected')),[true,true,false]);
+  assert.equal(map.classList.contains('gf-selecting'),false);
+  return {map,canvas,items,edges,cards,pointer,writes,view,modal,form,p};
+}
+
+test('copy and paste remap only internal links and preserve layout and completion without tasks',async()=>{
+  const {map,items,edges,writes,view,p}=await mountSelection();
+  const shortcut=key=>map.onkeydown({key,target:map,ctrlKey:true,preventDefault(){}});
+  items[0].completed=true;
+  const tasks=structuredClone(p.tasks);
+  await shortcut('c');
+  assert.equal(writes.length,0);
+  await shortcut('v');
+  assert.equal(writes.length,1);
+  const copies=writes[0].nodes.slice(3);
+  assert.equal(copies.length,2);
+  const [a,b]=copies;
+  assert.equal(new Set(writes[0].nodes.map(n=>n.id)).size,5);
+  assert.equal(a.completed,true);
+  assert.equal(b.x-a.x,items[1].x-items[0].x);
+  assert.equal(b.y-a.y,items[1].y-items[0].y);
+  assert.notEqual(a.y,items[0].y);
+  assert.deepEqual(structuredClone(writes[0].edges),[...edges,{...edges[0],from:a.id,to:b.id}]);
+  assert.deepEqual(p.tasks,tasks);
+  await view.action('flow-undo');
+  assert.deepEqual(writes[1].nodes,items);
+  assert.deepEqual(writes[1].edges,edges);
+});
+
+test('completion is independent of tasks and undo clears an initially absent flag',async()=>{
+  const {view,p,writes}=await mountSelection();
+  const tasks=structuredClone(p.tasks);
+  await view.action('flow-complete','login');
+  assert.equal(writes[0].nodes[0].completed,true);
+  assert.match(view.render(p),/gf-node gf-completed" data-stage="login"/);
+  assert.deepEqual(p.tasks,tasks);
+  await view.action('flow-undo');
+  assert.equal(writes[1].nodes[0].completed,false);
+  assert.doesNotMatch(view.render(p),/gf-completed/);
+});
+
+test('left drag selects, right drag pans and moving a group is one undoable edit',async()=>{
+  const {map,canvas,items,cards,pointer,writes,view}=await mountSelection();
+  let menuBlocked=false;
+  map.oncontextmenu({target:cards[2],preventDefault:()=>{menuBlocked=true;}});
+  assert.equal(menuBlocked,true);
+  const right=(x,y,target)=>({...pointer(x,y,target),button:2});
+  map.onpointerdown(right(680,90,cards[2]));
+  map.onpointermove(right(750,130));
+  await map.onpointerup(right(750,130));
+  assert.equal(canvas.style.transform,'translate(70px,40px) scale(1)');
+  map.onpointerdown(right(500,350));
+  await map.onpointerup(right(500,350));
+  assert.deepEqual(cards.map(c=>c.classList.contains('gf-selected')),[true,true,false]);
+  assert.equal(writes.length,0);
+  const drag=()=>{
+    map.onpointerdown(pointer(440,130,cards[1]));
+    map.onpointermove(pointer(290,220));
+  };
+  drag();
+  map.onkeydown({key:'Escape'});
+  assert.deepEqual(cards.map(c=>c.style.left),['48px','344px','640px']);
+  assert.equal(writes.length,0);
+  drag();
+  await map.onpointerup(pointer(290,220));
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].nodes.map(({x,y})=>[x,y]),[[-102,154],[194,154],[640,64]]);
+  await view.action('flow-undo');
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[1].nodes,items);
+});
+
+test('Delete confirms the selected nodes once and undo restores their links and distinct tasks',async()=>{
+  const {map,items,edges,writes,view,modal,form}=await mountSelection();
+  const del={key:'Delete',target:map,preventDefault(){}};
+  map.onkeydown({...del,repeat:true});
+  assert.equal(modal.open,false);
+  map.onkeydown(del);
+  assert.equal(modal.title,'删除 2 个流程节点');
+  assert.match(modal.body,/移除连线 · 3.*解除任务关联 · 2/);
+  assert.match(modal.body,/&lt;login&gt;.*&lt;lobby&gt;/);
+  assert.doesNotMatch(modal.body,/match/);
+  modal.close();
+  assert.equal(writes.length,0);
+  map.onkeydown(del);
+  assert.equal(modal.open,true);
+  await form.onsubmit({preventDefault(){},stopPropagation(){}});
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].nodes,[items[2]]);
+  assert.deepEqual(writes[0].edges,[]);
+  assert.deepEqual(writes[0].expectedRemovedTasks,['task-login','task-lobby']);
+  await view.action('flow-undo');
+  assert.equal(writes.length,2);
+  assert.deepEqual(writes[1].nodes,items);
+  assert.deepEqual(writes[1].edges,edges);
+  assert.deepEqual(structuredClone(writes[1].restoreAssignments),[
+    {id:'task-login',expected:null,node:'login'},
+    {id:'task-lobby',expected:null,node:'lobby'}
+  ]);
+});
+
+test('folding single or all task panels is local to the account and project',()=>{
+  const view=openView();
+  view.action('flow-toggle','login');
+  const partial=openView().render(project);
+  assert.equal(partial.match(/class="gf-list"/g).length,5);
+  assert.doesNotMatch(partial,/原有任务/);
+  assert.match(view.render({...project,id:'other'}),/原有任务/);
+  view.action('flow-toggle-all','collapse');
+  const folded=view.render(project);
+  assert.doesNotMatch(folded,/class="gf-list"|flow-add/);
+  assert.match(folded,/全部展开/);
+  assert.equal(folded.match(/class="gf-edge"/g).length,5);
+  page.data.user.id='other';
+  assert.match(view.render(project),/原有任务/);
+  page.data.user.id='viewer';
+  view.action('flow-toggle-all','expand');
+  assert.match(openView().render(project),/原有任务/);
+});

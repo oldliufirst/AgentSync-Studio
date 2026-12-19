@@ -56,6 +56,212 @@ before(async()=>{
 });
 after(()=>app.close());
 
+async function patchFlow(scope,data,status=200,user=admin){
+  const response=await fetch(origin+'/api/projects/'+scope.projectId+'/task-flow',{
+    method:'PATCH',headers:{cookie:user.cookie,'Content-Type':'application/json'},body:JSON.stringify(data)
+  });
+  const body=await response.json();
+  assert.equal(response.status,status,body.error);
+  return body;
+}
+async function readProject(scope,user=admin){
+  const state=await (await fetch(origin+'/api/state',{headers:{cookie:user.cookie}})).json();
+  return state.projects.find(p=>p.id===scope.projectId);
+}
+
+test('flow assignments move atomically and reject stale or foreign tasks',async()=>{
+  const scope=await project('FLOW');
+  const a=await task(scope,'first'),b=await task(scope,'second');
+  const foreign=await task(await project('OTHERFLOW'),'outside');
+  async function assign(node,pairs,status){
+    const changes=pairs.map(([id,expected=null])=>({id,expected}));
+    await patchFlow(scope,{node,changes},status);
+  }
+  const read=async()=>(await readProject(scope)).tasks.map(t=>t.flowNode);
+  await assign('unknown',[[a.taskId]],400);
+  await assign('login',[[a.taskId],[foreign.taskId]],404);
+  await assign('login',[[a.taskId],[b.taskId]]);
+  assert.deepEqual(await read(),['login','login']);
+  await assign('battle',[[a.taskId,'login'],[b.taskId]],409);
+  assert.deepEqual(await read(),['login','login']);
+  await assign('battle',[[a.taskId,'login']]);
+  await assign(null,[[b.taskId,'login']]);
+  assert.deepEqual(await read(),['battle',null]);
+});
+
+test('undo restores multiple task destinations atomically without advancing graph version',async()=>{
+  const scope=await project('UNDO');
+  const a=await task(scope,'first'),b=await task(scope,'second'),removed=await task(scope,'trashed');
+  const outside=await task(await project('UNDOOTHER'),'foreign');
+  await admin.call('delete_task',{...removed,confirm:'trashed'});
+  await patchFlow(scope,{node:'login',changes:[{id:a.taskId,expected:null}]});
+  await patchFlow(scope,{node:'battle',changes:[{id:a.taskId,expected:'login'},{id:b.taskId,expected:null}]});
+  const first={id:a.taskId,expected:'battle',node:'login'},second={id:b.taskId,expected:'battle',node:null};
+  const undo={expectedVersion:0,restoreAssignments:[first,second]};
+  const before=await readProject(scope);
+  for(const [invalid,status] of [
+    [{expectedVersion:undefined},400],[{expectedVersion:1},409],[{node:null},400],[{changes:[]},400],
+    [{restoreAssignments:[]},400],[{restoreAssignments:[first,first]},400],
+    [{restoreAssignments:[first,{...second,node:'missing'}]},400],
+    [{restoreAssignments:[first,{...second,id:outside.taskId}]},404],
+    [{restoreAssignments:[first,{...second,id:removed.taskId}]},404],
+    [{restoreAssignments:[first,{...second,expected:'login'}]},409]
+  ])await patchFlow(scope,{...undo,...invalid},status);
+  const unchanged=await readProject(scope);
+  assert.deepEqual(unchanged.events,before.events);
+  assert.deepEqual(unchanged.tasks.map(t=>t.flowNode),['battle','battle']);
+  assert.deepEqual(await patchFlow(scope,undo),{ok:true,version:0});
+  const after=await readProject(scope);
+  assert.equal(after.taskFlow,undefined);
+  assert.deepEqual(after.tasks.map(t=>t.flowNode),['login',null]);
+  await patchFlow(scope,undo,409);
+});
+
+test('undo restores a deleted node and its links and refuses concurrent edits to affected tasks',async()=>{
+  const scope=await project('GRAPHUNDO');
+  const a=await task(scope,'first'),b=await task(scope,'second'),other=await task(scope,'concurrent');
+  const nodes=[{id:'start',name:'Start',x:0,y:0},{id:'play',name:'Play',x:-300,y:-150}];
+  const edges=[{from:'start',to:'play',fromSide:'right',toSide:'left'}];
+  await patchFlow(scope,{expectedVersion:0,nodes,edges});
+  const changes=[a,b].map(t=>({id:t.taskId,expected:null}));
+  await patchFlow(scope,{node:'play',changes});
+  await patchFlow(scope,{expectedVersion:1,nodes:[nodes[0]],edges:[],expectedRemovedTasks:[a.taskId,b.taskId]});
+  const undo={expectedVersion:2,nodes,edges,expectedRemovedTasks:[],restoreAssignments:changes.map(c=>({...c,node:'play'}))};
+  await patchFlow(scope,{node:'start',changes:[changes[1]]});
+  const before=await readProject(scope);
+  await patchFlow(scope,undo,409);
+  await patchFlow(scope,{...undo,expectedVersion:1},409);
+  const conflict=await readProject(scope);
+  assert.deepEqual(conflict.events,before.events);
+  assert.deepEqual(conflict.taskFlow,before.taskFlow);
+  assert.deepEqual(conflict.tasks.map(t=>t.flowNode),[null,'start',undefined]);
+  await patchFlow(scope,{node:null,changes:[{id:b.taskId,expected:'start'}]});
+  assert.deepEqual(await patchFlow(scope,undo),{ok:true,version:3});
+  const restored=await readProject(scope);
+  assert.deepEqual(restored.taskFlow,{version:3,nodes,edges});
+  assert.deepEqual(restored.tasks.map(t=>t.flowNode),['play','play',undefined]);
+
+  // Reverting a node addition must not unassign a task someone else has attached since then.
+  await patchFlow(scope,{node:'play',changes:[{id:other.taskId,expected:null}]});
+  const remove={expectedVersion:3,nodes:[nodes[0]],edges:[],expectedRemovedTasks:[a.taskId,b.taskId],
+    restoreAssignments:[{id:a.taskId,expected:'play',node:'start'}]};
+  await patchFlow(scope,remove,409);
+  await patchFlow(scope,{...remove,expectedRemovedTasks:undefined},409);
+  const all=[a.taskId,b.taskId,other.taskId];
+  await patchFlow(scope,{...remove,expectedRemovedTasks:all,restoreAssignments:[{id:a.taskId,expected:'play',node:'play'}]},400);
+  assert.deepEqual((await readProject(scope)).tasks.map(t=>t.flowNode),['play','play','play']);
+  await patchFlow(scope,{...remove,expectedRemovedTasks:all});
+  assert.deepEqual((await readProject(scope)).tasks.map(t=>t.flowNode),['start',null,null]);
+});
+
+test('editable flow supports branches, cycles, renaming and deletion without deleting tasks',async()=>{
+  const scope=await project('BRANCH');
+  const start=await task(scope,'entry'),a=await task(scope,'left'),b=await task(scope,'right');
+  const assign=(node,...tasks)=>({node,changes:tasks.map(t=>({id:t.taskId,expected:null}))});
+  await patchFlow(scope,assign('login',start));
+  const nodes=[{id:'login',name:'入口',x:20,y:150},{id:'solo',name:'单人',x:300,y:0},{id:'team',name:'组队',x:300,y:300}];
+  const edges=[{from:'login',to:'solo'},{from:'login',to:'team'},{from:'team',to:'login'}];
+  const create={expectedVersion:0,nodes,edges};
+  assert.deepEqual(await patchFlow(scope,create),{ok:true,version:1});
+  assert.deepEqual((await readProject(scope)).taskFlow,{version:1,nodes,edges});
+  await patchFlow(scope,create,409);
+  await patchFlow(scope,{...assign('solo',a),expectedVersion:0},409);
+  await patchFlow(scope,assign('battle',a),400);
+  await patchFlow(scope,{...assign('solo',a,b),expectedVersion:1});
+  nodes[1]={...nodes[1],name:'单人模式',x:-10_000_000,y:10_000_000};
+  await patchFlow(scope,{nodes,edges,expectedVersion:1});
+  const renamed=await readProject(scope);
+  assert.deepEqual(renamed.taskFlow,{version:2,nodes,edges});
+  assert.deepEqual(renamed.tasks.map(t=>t.flowNode),['login','solo','solo']);
+
+  await admin.call('delete_task',{...b,confirm:'right'});
+  const remove={expectedVersion:2,nodes:[nodes[0],nodes[2]],edges:edges.slice(1)};
+  await patchFlow(scope,{...remove,expectedRemovedTasks:[]},409);
+  assert.deepEqual((await readProject(scope)).taskFlow,renamed.taskFlow);
+  await patchFlow(scope,{...remove,expectedRemovedTasks:[a.taskId]});
+  await admin.call('restore_task',b);
+  const after=await readProject(scope);
+  assert.deepEqual(after.tasks.map(t=>[t.title,t.flowNode]),[['entry','login'],['left',null],['right',null]]);
+  await patchFlow(scope,{nodes:[],edges:[],expectedVersion:3});
+  assert.deepEqual((await readProject(scope)).taskFlow,{version:4,nodes:[],edges:[]});
+  await patchFlow(scope,assign('login',start),400);
+});
+
+test('node completion is independent of task status, survives legacy edits and supports undo',async()=>{
+  const scope=await project('COMPLETE');
+  const a=await task(scope,'not done');
+  await patchFlow(scope,{node:'login',changes:[{id:a.taskId,expected:null}]});
+  const entry={id:'login',name:'Login',x:0,y:0},exit={id:'end',name:'End',x:300,y:0};
+  const edges=[{from:'login',to:'end'}];
+  await patchFlow(scope,{expectedVersion:0,nodes:[entry,exit],edges});
+  const before=await readProject(scope);
+  assert.deepEqual(before.taskFlow.nodes,[entry,exit]);
+  const checked={...entry,completed:true};
+  await patchFlow(scope,{expectedVersion:1,nodes:[checked,exit],edges});
+  const state=await (await fetch(origin+'/api/state',{headers:{cookie:admin.cookie}})).json();
+  assert.equal(state.flowNodeCompletion,true);
+  const marked=state.projects.find(p=>p.id===scope.projectId);
+  assert.deepEqual(marked.taskFlow,{version:2,nodes:[checked,exit],edges});
+  assert.equal(marked.tasks[0].status,before.tasks[0].status);
+  assert.equal(marked.tasks[0].flowNode,'login');
+
+  const moved={...entry,name:'Enter',x:-220};
+  await patchFlow(scope,{expectedVersion:2,nodes:[exit,moved],edges});
+  assert.deepEqual((await readProject(scope)).taskFlow.nodes,[exit,{...moved,completed:true}]);
+  const undo={expectedVersion:3,nodes:[{...entry,completed:false},exit],edges,restoreAssignments:[]};
+  await patchFlow(scope,{...undo,expectedVersion:2},409);
+  for(const completed of [null,0,1,'false','true',[],{}]){
+    await patchFlow(scope,{...undo,nodes:[{...entry,completed},exit]},400);
+  }
+  assert.equal((await readProject(scope)).taskFlow.nodes[1].completed,true);
+  await patchFlow(scope,undo);
+  assert.deepEqual((await readProject(scope)).taskFlow,{version:4,nodes:undo.nodes,edges});
+});
+
+test('edge sides are independently optional and cannot create duplicate connections',async()=>{
+  const scope=await project('SIDES');
+  const nodes=['a','b','c'].map((id,i)=>({id,name:id,x:i*300,y:0}));
+  const legacy={from:'a',to:'b'};
+  await patchFlow(scope,{expectedVersion:0,nodes,edges:[legacy]});
+  const edges=[legacy,{from:'b',to:'c',fromSide:'right'},{from:'c',to:'b',toSide:'left'},
+    {from:'a',to:'c',fromSide:'bottom',toSide:'top'}];
+  await patchFlow(scope,{expectedVersion:1,nodes,edges});
+  const graph={version:2,nodes,edges};
+  assert.deepEqual((await readProject(scope)).taskFlow,graph);
+  for(const invalid of [
+    [{...legacy,fromSide:'center'}],[{...legacy,toSide:null}],[{...legacy,toSide:['top']}],
+    [{...legacy,fromSide:'top'},{...legacy,fromSide:'bottom'}]
+  ])await patchFlow(scope,{expectedVersion:2,nodes,edges:invalid},400);
+  assert.deepEqual((await readProject(scope)).taskFlow,graph);
+});
+
+test('invalid graphs and unauthorized edits never change the flow',async()=>{
+  const scope=await project('VALID');
+  const entry={id:'a',name:'Start',x:0,y:0},exit={...entry,id:'b',name:'End'};
+  const link={from:'a',to:'b'};
+  const graph={expectedVersion:0,nodes:[entry,exit],edges:[link]};
+  for(const invalid of [
+    {expectedVersion:undefined},{nodes:null},{nodes:[entry,entry]},{nodes:[null]},
+    {nodes:[{...entry,id:'a b'},exit]},{nodes:[{...entry,name:'  '},exit]},
+    {nodes:[{...entry,x:-10_000_001},exit]},{nodes:[{...entry,y:10_000_001},exit]},
+    {nodes:[{...entry,x:-0.5},exit]},{nodes:[{...entry,y:1.5},exit]},
+    {nodes:[{...entry,x:'-10'},exit]},{nodes:[{...entry,y:null},exit]},
+    {edges:[link,link]},{edges:[{from:'a',to:'a'}]},{edges:[{from:'a',to:'missing'}]},
+    {edges:[null]},{changes:[]}
+  ])await patchFlow(scope,{...graph,...invalid},400);
+  const {id:userId}=await admin.call('create_account',{data:{username:'flowviewer',name:'Viewer',password,accountType:'member'}});
+  await admin.call('add_project_member',{...scope,userId,roleIds:['dev']});
+  const viewer=await login('flowviewer');
+  await patchFlow(scope,graph,403,viewer);
+  await patchFlow(scope,{node:'login',changes:[]},403,viewer);
+  await patchFlow(scope,{expectedVersion:0,restoreAssignments:[{id:'a',expected:null,node:'login'}]},403,viewer);
+  await patchFlow(scope,{...graph,restoreAssignments:[]},403,viewer);
+  assert.equal((await readProject(scope)).taskFlow,undefined);
+  await patchFlow(scope,graph);
+  await patchFlow(scope,{...graph,expectedVersion:1,nodes:[{...entry,completed:true},exit]},403,viewer);
+  assert.deepEqual((await readProject(scope,viewer)).taskFlow,{version:1,nodes:graph.nodes,edges:graph.edges});
+});
+
 test('edits require both current versions and reject stale changes',async()=>{
   const scope=await project('EDIT'),target=await task(scope,'original');
   const [row]=(await admin.call('list_tasks',scope)).tasks;

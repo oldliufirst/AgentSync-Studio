@@ -8,11 +8,12 @@ const states={todo:uiText('待开始'),active:uiText('进行中'),review:uiText(
 const stateColor={todo:'gray',active:'',review:'amber',blocked:'red',done:'green'};
 const accountTypeNames={member:uiText('普通'),admin:uiText('管理员'),projectAdmin:uiText('项目管理员')};
 const userType=user=>user?.accountType||(user?.globalAdmin?'admin':'member');
-const nav=[['overview','grid',uiText('项目总览')],['all-tasks','tasks',uiText('总任务')],['admin','folder',uiText('项目管理')],['accounts','users',uiText('账号管理')],['account','shield',uiText('账号设置')],['mcp','bot',uiText('MCP 服务')],['updates','download',uiText('更新中心')],['plugin','bot',uiText('Agent 插件')],['guide','book',uiText('使用指南')],['dashboard','grid',uiText('项目概况')],['team','users',uiText('项目人员')],['tasks','tasks',uiText('任务看板')],['agents','bot',uiText('Agent 接入')],['discussions','message',uiText('人员交接')],['materials','file',uiText('项目资料')],['tools','tool',uiText('共用工具')],['settings','shield',uiText('项目设置')],['members','users',uiText('项目人员')],['permissions','shield',uiText('版本库授权')],['roles','users',uiText('职责角色')],['integrations','git',uiText('版本库连接')],['rules','book',uiText('规范与文档')],['archive','archive',uiText('文档保留')],['project-recycle','archive',uiText('任务回收站')]];
+const nav=[['overview','grid',uiText('项目总览')],['all-tasks','tasks',uiText('总任务')],['admin','folder',uiText('项目管理')],['accounts','users',uiText('账号管理')],['account','shield',uiText('账号设置')],['mcp','bot',uiText('MCP 服务')],['updates','download',uiText('更新中心')],['plugin','bot',uiText('Agent 插件')],['guide','book',uiText('使用指南')],['dashboard','grid',uiText('项目概况')],['team','users',uiText('项目人员')],['tasks','tasks',uiText('流程与任务')],['agents','bot',uiText('Agent 接入')],['discussions','message',uiText('人员交接')],['materials','file',uiText('项目资料')],['tools','tool',uiText('共用工具')],['settings','shield',uiText('项目设置')],['members','users',uiText('项目人员')],['permissions','shield',uiText('版本库授权')],['roles','users',uiText('职责角色')],['integrations','git',uiText('版本库连接')],['rules','book',uiText('规范与文档')],['archive','archive',uiText('文档保留')],['project-recycle','archive',uiText('任务回收站')]];
 const projectPages=['dashboard','team','tasks','agents','discussions','materials','tools','settings','members','permissions','roles','integrations','rules','workflow','archive','project-recycle'];
 const settingPages=['settings','members','permissions','roles','integrations','rules','workflow','archive','project-recycle'];
 nav.push(['workflow','shield',uiText('工作流')]);
 const backOffice=location.pathname==='/admin';
+let taskView='flow';
 let data=null,projectId=localStorage.getItem('studio-project'),page=backOffice?'admin':'overview',taskFilter='all',search='',detailTab='brief',detailId=null,lastInvite=null,focusedTaskId=null,allTaskProject='all';
 const project=()=>data?.projects.find(p=>p.id===projectId)||data?.projects[0];
 const projectTypes=(p=project())=>p?.roleTypes||Object.entries(roleNames).map(([id,name])=>({id,name}));
@@ -23,7 +24,7 @@ const memberRoles=(membership,p=project())=>(membership.roleIds||[membership.rol
 const roleFields=(p,selected=[])=>`<div class="field"><label>${uiText("职责角色（可多选）")}</label><div class="role-options">${projectTypes(p).map(role=>`<label class="checkbox"><input type="checkbox" name="roleIds" value="${esc(role.id)}" ${selected.includes(role.id)?'checked':''}>${esc(roleName(role))}</label>`).join('')}</div><small>${uiText("可多选；AIStructure 目录取所有已选角色的并集，不改变账号类型。")}</small></div>`;
 function readRoute(){
  const route=location.hash.slice(1).split('/');
- if(route[0]==='project'&&route[1]){projectId=decodeURIComponent(route[1]);page=projectPages.includes(route[2])?route[2]:'dashboard';focusedTaskId=page==='tasks'?route[3]||null:null;return;}
+ if(route[0]==='project'&&route[1]){projectId=decodeURIComponent(route[1]);page=projectPages.includes(route[2])?route[2]:'dashboard';focusedTaskId=page==='tasks'?route[3]||null:null;if(focusedTaskId)taskView='board';return;}
  if(backOffice&&['projects','recycle','accounts','task-admin'].includes(route[0])){page=route[0]==='accounts'?'accounts':'admin';managementTab=route[0]==='recycle'?'recycle':'projects';return;}
  page=nav.some(([key])=>key===route[0])?route[0]:(backOffice?'admin':'overview');
 }
@@ -63,6 +64,7 @@ function applyState(next,render){
 async function refresh(render=true){applyState(await api(statePath),render);}
 let checkingState=false;
 function canRefreshView(){
+ if(taskFlowView.busy())return false;
  if(document.hidden||$('#modal').open||document.activeElement?.matches('input,textarea,select,[contenteditable]'))return false;
  return !Array.from(document.querySelectorAll('#app form input,#app form textarea,#app form select')).some(field=>{
   if(field.tagName==='SELECT')return field.selectedIndex!==Math.max(0,Array.from(field.options).findIndex(option=>option.defaultSelected));
@@ -88,6 +90,14 @@ function renderLogin(){
  $('#app').innerHTML=`<main class="login"><section class="login-art"><div class="brand"><span class="brand-mark">A</span>AgentSync Studio</div><div><div class="eyebrow">BUILD TOGETHER. STAY IN SYNC.</div><h1>${uiText("每一份创意，")}<br>${uiText("都有自己的协作空间。")}</h1><p>${uiText("让人和 Agent 围绕任务协作。")}<br>${uiText("从需求到成果，从交接到交付，始终清晰有序。")}</p></div><div class="foot">${uiText("多项目协作 · 独立任务上下文 · AIStructure 同步")}</div></section><section class="login-form"><div class="login-box">${languageSwitch()}<h2>${uiText("欢迎回到工作台")}</h2><p>${uiText("管理员进入管理后台，普通账号与项目管理员进入项目工作台。")}</p><form data-form="login">${field(uiText('账号'),'username')}${field(uiText('密码'),'password','','password')}<div class="form-error" id="login-error"></div><button class="btn primary" type="submit">${uiText("登录工作台")}</button></form></div></section></main>`;
 }
 function draw(){
+ const flow=$('.gf-map');
+ const sameFlow=flow&&flow.dataset.project===project()?.id;
+ const selected=sameFlow?Array.from(flow.querySelectorAll('.gf-selected'),el=>el.dataset.stage):[];
+ const refocus=sameFlow&&(document.activeElement===flow||document.activeElement?.matches('.gf-selected .gf-title'));
+ drawWorkspace();
+ if($('.gf-map'))taskFlowView.mount(project(),selected,refocus);
+}
+function drawWorkspace(){
  if(!data)return renderLogin();const p=project()||{id:null,name:uiText('尚未加入项目'),code:'PROJECT',tasks:[],members:[],repositories:[],admin:false,sharedTools:[],events:[],agentSessions:[],resources:[],discussions:[]};
  if(backOffice&&userType(data.user)!=='admin'){location.replace('/workspace');return;}
  if(!backOffice&&['admin','accounts'].includes(page))page='overview';
@@ -175,7 +185,23 @@ function taskRecordCount(task){return typeof nodeRecords==='function'?nodeRecord
 function taskTable(p,list){return list.length?`<table><thead><tr><th>${uiText("任务")}</th><th>${uiText("负责人")}</th><th>${uiText("状态")}</th><th>${uiText("起止日期")}</th><th>${uiText("节点记录")}</th></tr></thead><tbody>${list.map(t=>`<tr><td><a href="#" data-action="detail" data-id="${t.id}">${esc(t.title)}</a><div class="small muted">${p.code}-${String(t.number).padStart(3,'0')}</div></td><td><div class="person">${avatar(t.ownerId)}${esc(ownerLabel(t.ownerId))}</div></td><td>${tag(states[t.status],stateColor[t.status])}</td><td class="small muted task-table-dates">${uiText("开始：")}${esc(t.startDate||uiText('未设置'))}<br>${uiText("结束：")}${esc(t.endDate||uiText('未设置'))}</td><td class="small muted">${taskRecordCount(t)} ${uiText("条记录")}</td></tr>`).join('')}</tbody></table>`:empty(uiText('还没有任务，创建第一个任务开始协作。'));}
 function filtered(p){return p.tasks.filter(t=>(taskFilter!=='mine'||t.ownerId===data.user.id)&&(!search||`${t.title} ${t.description} ${ownerLabel(t.ownerId)}`.toLowerCase().includes(search.toLowerCase())));}
 function taskCard(p,t){return `<button class="task-card ${focusedTaskId===t.id?'task-focus':''}" data-action="detail" data-id="${t.id}"><div class="task-top"><span>${p.code}-${String(t.number).padStart(3,'0')}</span>${tag(t.priority,t.priority==='P0'?'red':'gray')}</div><h3>${esc(t.title)}</h3><p>${esc(t.description)}</p><div class="task-card-dates"><span>${uiText("开始日期：")}${esc(t.startDate||uiText('未设置'))}</span><span>${uiText("结束日期：")}${esc(t.endDate||uiText('未设置'))}</span></div><div class="actions">${tag(repoLabel(p.repositories.find(r=>r.id===t.repositoryId))||(t.repositoryId?uiText('未授权版本库'):'AIStructure'),'gray')}${t.parentId?tag(uiText('子任务'),'purple'):''}</div><div class="task-bottom"><span class="task-person">${avatar(t.ownerId)}${esc(ownerLabel(t.ownerId))}</span><span>${taskRecordCount(t)} ${uiText("条节点记录")}</span></div></button>`;}
-function tasks(p){const focus=p.tasks.find(task=>task.id===focusedTaskId);return head(uiText('任务看板'),uiText('新分配、转交给我的任务和任务附件可在这里统一更新到本机账号目录。'),btn(uiText('更新工作区任务'),'sync-workspace','tasks')+(p.admin?btn(icon('plus')+uiText('发布任务'),'new-task','','primary'):''))+(focus?("<div class=\"notice\">"+uiText("已定位任务："))+esc(focus.title)+' '+btn(uiText('取消定位'),'clear-task-focus','','quiet sm')+'</div>':'')+`<div class="tabs"><button class="tab ${taskFilter==='all'?'active':''}" data-filter="all">${uiText("全部任务 ")}${p.tasks.length}</button><button class="tab ${taskFilter==='mine'?'active':''}" data-filter="mine">${uiText("我的任务 ")}${p.tasks.filter(t=>t.ownerId===data.user.id).length}</button></div><div class="filter-bar"><div class="search">${icon('search')}<input id="task-search" placeholder="${uiText("搜索任务、负责人或关键词")}" value="${esc(search)}" aria-label="${uiText("搜索任务")}"></div><span class="small muted">${p.code} · ${p.repositories.length} ${uiText("个关联仓库")}</span></div><div class="board" id="board">${board(p)}</div>`;}
+function tasks(p){
+ const focus=p.tasks.find(task=>task.id===focusedTaskId);
+ const switcher=`<div class="task-views">
+   <button type="button" data-filter="flow" aria-pressed="${taskView==='flow'}">${uiText('流程导图')}</button>
+   <button type="button" data-filter="board" aria-pressed="${taskView==='board'}">${uiText('任务看板')}</button>
+  </div>`;
+ const actions=btn(uiText('更新工作区任务'),'sync-workspace','tasks')+(p.admin?btn(icon('plus')+uiText('发布任务'),'new-task','','primary'):'');
+ const title=`<div class="page-head task-head"><div>${switcher}${taskView==='board'?`<p>${uiText('新分配、转交给我的任务和任务附件可在这里统一更新到本机账号目录。')}</p>`:''}</div><div class="actions">${actions}</div></div>`;
+ if(taskView==='flow')return title+taskFlowView.render(p);
+ return title+(focus?`<div class="notice">${uiText('已定位任务：')}${esc(focus.title)} ${btn(uiText('取消定位'),'clear-task-focus','','quiet sm')}</div>`:'')+
+  `<div class="tabs">
+    <button class="tab ${taskFilter==='all'?'active':''}" data-filter="all">${uiText('全部任务 ')}${p.tasks.length}</button>
+    <button class="tab ${taskFilter==='mine'?'active':''}" data-filter="mine">${uiText('我的任务 ')}${p.tasks.filter(t=>t.ownerId===data.user.id).length}</button>
+   </div>
+   <div class="filter-bar"><div class="search">${icon('search')}<input id="task-search" placeholder="${uiText('搜索任务、负责人或关键词')}" value="${esc(search)}" aria-label="${uiText('搜索任务')}"></div><span class="small muted">${esc(p.code)} · ${p.repositories.length} ${uiText('个关联仓库')}</span></div>
+   <div class="board" id="board">${board(p)}</div>`;
+}
 function board(p){const list=filtered(p);return Object.entries(states).map(([s,label])=>`<section class="column"><div class="column-head">${tag(label,stateColor[s])}<span class="num">${list.filter(t=>t.status===s).length}</span></div>${list.filter(t=>t.status===s).map(t=>taskCard(p,t)).join('')}</section>`).join('');}
 function agents(p){const mine=p.tasks.filter(t=>t.ownerId===data.user.id&&t.status!=='done');return head(uiText('Agent 接入'),uiText('每次启动先检查最新任务，并更新账号专属 AIStructure。'),btn(uiText('打开 Agent 工具'),'open-agent','','primary')+btn(uiText('接入我的任务'),'launch-project'))+`<div class="banner">${icon('shield')}<div class="banner-body"><strong>${uiText("一个任务，一个工作区，一份上下文")}</strong><p>${uiText("接入凭证绑定负责人、任务和规范版本。任务转交、资料更新后，旧会话立即失效。")}</p></div></div><div class="notice">${uiText("本轮支持邀请链接、本地 Git 检出、AIStructure 同步与 MD 上报。本机启动器支持配置 Agent 程序，Codex 默认打开桌面项目。P4 支持读取 Streams、自动创建工作区并同步；认证在本机 P4V 完成。SVN 使用对应客户端检出。")}</div><div class="tool-grid">${mine.map(t=>`<article class="panel tool-card"><div class="project-icon">${icon('bot')}</div><h3>${esc(t.title)}</h3><p>${esc(t.tool)} · ${esc(t.model==='由负责人选择'?uiText(t.model):t.model)}</p><div class="scope">${esc(repoLabel(p.repositories.find(r=>r.id===t.repositoryId))||(t.repositoryId?uiText('未授权版本库'):'AIStructure'))} / ${esc(t.paths.join(', '))}</div><div class="separator"></div><div class="actions">${btn(uiText('选择工具与模型'),'agent-config',t.id,'sm')}${btn(uiText('生成接入链接'),'invite',t.id,'primary sm')}</div></article>`).join('')}</div>${!mine.length?empty(uiText('当前账号没有待执行任务。请分配任务后，用负责人账号接入。'),'bot'):''}<div class="section-head"><h2>${uiText("接入会话")}</h2><span class="small muted">${uiText("当前项目")}</span></div><div class="panel flush table-wrap"><table><thead><tr><th>${uiText("任务")}</th><th>${uiText("负责人")}</th><th>Agent</th><th>${uiText("本机路径")}</th><th>${uiText("状态")}</th></tr></thead><tbody>${p.agentSessions.map(s=>`<tr><td>${esc(p.tasks.find(t=>t.id===s.taskId)?.title)}</td><td>${esc(person(s.ownerId))}</td><td>${esc(s.tool)}</td><td class="mono">${esc(s.localPath)}</td><td>${tag(s.revoked?uiText('已撤销'):s.expires<Date.now()?uiText('已到期'):({ready:uiText('准备就绪'),requested:uiText('已发送打开请求'),registered:uiText('已加入 Codex 项目列表'),launched:uiText('旧版启动记录（未核对项目）'),blocked:uiText('启动受阻')}[s.startupStatus]||uiText('已领取')),s.revoked?'gray':s.startupStatus==='blocked'?'amber':'green')}<div class="small muted">${esc(s.startupMessage||'')}</div></td></tr>`).join('')}</tbody></table>${!p.agentSessions.length?empty(uiText('还没有 Agent 领取任务。'),'bot'):''}</div>`;}
 function message(p,d){return `<article class="message"><div class="report-head"><span class="task-person">${avatar(d.authorId)}<strong>${esc(person(d.authorId))}</strong>${tag(d.taskId?p.tasks.find(t=>t.id===d.taskId)?.title:uiText('项目讨论'),'gray')}</span><time class="small muted">${date(d.at)}</time></div><p>${esc(d.markdown)}</p>${p.admin||d.authorId===data.user.id?btn(uiText('删除讨论'),'delete-discussion',d.id,'danger sm'):''}</article>`;}
@@ -326,6 +352,7 @@ function inviteResult(result,localPath){
  openModal(uiText('接入链接已生成'),uiText('15 分钟内有效 · 单次使用 · 绑定当前任务与负责人'),`<div class="modal-body"><div class="notice">${uiText("复制链接到安装了 Bridge 的电脑，或在本项目目录运行下方命令。链接属于短期凭证。")}</div><label>${uiText("接入链接")}</label><div class="code-block">${esc(url)}</div><div class="actions">${btn(uiText('复制链接'),'copy-invite','','sm')}</div><div class="separator"></div><a class="btn primary" href="${esc(launchUrl)}">${uiText("启动 AI 项目")}</a><p class="small muted">${btn(uiText('查看启动状态'),'goto-agents','','sm')}</p><p class="small muted">${uiText("首次需在本机安装 scripts/install-launcher.ps1。启动会检查任务、更新账号专属 AIStructure 与仓库，再打开本机配置的 Agent。仅打开工具，不自动发起对话或执行任务。")}</p><div class="separator"></div><label>${uiText("本地接入命令")}</label><div class="code-block">${esc(command)}</div><div class="actions">${btn(uiText('复制命令'),'copy-command','','sm')}</div><p class="small muted">${uiText("准备好上下文后，将任务指令复制到所选 Agent。本机已配对且配置启动适配器后，可通过“启动 AI 项目”打开对应工具。")}</p></div>`);
 }
 async function action(name,id){
+ if(name?.startsWith('flow-'))return taskFlowView.action(name,id);
  if(name==='copy-task-mention'){await copyText(id);toast(uiText('已复制 ')+id+uiText('，请粘贴到项目的 Agent 对话中'));return;}
  if(name==='copy-guide-example'){await copyText(id);toast(uiText('示例已复制，请粘贴到项目的 Agent 对话中'));return;}
  if(name==='select-local-folder'){await chooseProjectFolder();return;}
@@ -358,7 +385,7 @@ async function action(name,id){
  if(name==='forget-copy'){const copy=data.checkouts.find(copy=>copy.id===id);formModal(uiText('移除副本记录'),uiText('仅从网页列表移除记录，不操作任何电脑文件；之后可重新拉取。'),'forget-copy',`<div class="notice">${esc(copy.projectName)} · ${esc(copy.localPath)}</div>`,`data-copy="${id}"`,uiText('移除记录'));return;}
  if(name==='project-board'){goProject(id,'tasks');return;}
  if(name==='project-people'){goProject(id,'team');return;}
- if(name==='all-task-board'){const [pid,tid]=id.split('|');taskFilter='all';search='';goProject(pid,'tasks',tid);const target=document.querySelector(`[data-action="detail"][data-id="${tid}"]`);target?.focus?.();target?.scrollIntoView?.({block:'center',behavior:'smooth'});return;}
+ if(name==='all-task-board'){const [pid,tid]=id.split('|');taskView='board';taskFilter='all';search='';goProject(pid,'tasks',tid);const target=document.querySelector(`[data-action="detail"][data-id="${tid}"]`);target?.focus?.();target?.scrollIntoView?.({block:'center',behavior:'smooth'});return;}
  if(name==='clear-task-focus'){focusedTaskId=null;navigate('tasks');return;}
  if(name==='remove-member'){const account=data.users.find(user=>user.id===id);formModal(uiText('移出项目人员'),uiText('仅移出当前项目。登录账号、任务、成果和历史保留；该人员已有任务可重新分配。'),'remove-member',`<div class="notice warn">${esc(person(id))} · ${esc(account?.username||id)}</div>`+field(uiText('输入账号确认移出'),'confirm'),`data-user="${id}"`,uiText('移出项目'));return;}
  if(name==='project-pull-status'){await refresh(false);navigate('dashboard');return;}
@@ -449,9 +476,24 @@ document.addEventListener('click',async e=>{
  if(button.dataset.action==='remove-role-folder'){button.closest('[data-role-folder]').remove();return;}
  if(button.dataset.adminTab){managementTab=button.dataset.adminTab;navigate('admin');return;}
  if(button.dataset.page){if(button.dataset.page==='admin')managementTab='projects';navigate(button.dataset.page);return;}
- if(button.dataset.filter){taskFilter=button.dataset.filter;draw();return;}
+ if(button.dataset.filter){
+  const value=button.dataset.filter;
+  if(value==='flow'||value==='board'){
+   taskView=value;
+   if(value==='flow'&&focusedTaskId){focusedTaskId=null;history.replaceState(null,'',routeHash());}
+  }else taskFilter=value;
+  draw();return;
+ }
  if(button.dataset.detailTab){detailTab=button.dataset.detailTab;showDetail(detailId,true);return;}
  button.disabled=true;try{await action(button.dataset.action,button.dataset.id);}catch(error){toast(error.message);}finally{button.disabled=false;}
+});
+document.addEventListener('keydown',e=>{
+ if(!e.ctrlKey||e.key.toLowerCase()!=='z'||e.altKey||e.shiftKey||e.metaKey||e.isComposing||e.defaultPrevented)return;
+ if($('#modal').open||e.target.isContentEditable||e.target.closest('input,textarea,select,[contenteditable]'))return;
+ const button=$('.gf-bar [data-action=flow-undo]');
+ if(!button||taskFlowView.busy())return;
+ e.preventDefault();
+ if(!e.repeat)button.click();
 });
 document.addEventListener('input',e=>{if(e.target.id==='task-search'){search=e.target.value;$('#board').innerHTML=board(project());}});
 document.addEventListener('change',async e=>{
