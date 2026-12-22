@@ -50,6 +50,22 @@ const digest = text=>createHash('sha256').update(text).digest('hex');
 
 // Projects without a saved graph still use the original six task assignment IDs.
 const defaultFlowNames=[['login','登录'],['lobby','游戏大厅'],['match','匹配组队'],['battle','局内战斗'],['result','对局结算'],['end','游戏结束']];
+function taskFlowSnapshot(project){
+  let graph=project.taskFlow;
+  if(!graph){
+    // Keep the unsaved template in sync with public/task-flow.js. A saved empty graph stays empty.
+    const nodes=defaultFlowNames.map(([id,name],index)=>({id,name,x:48+index*296,y:64}));
+    graph={version:0,nodes,edges:nodes.slice(1).map(({id},i)=>({from:nodes[i].id,to:id}))};
+  }
+  const tasks=project.tasks.map(({id,number,title,status,ownerId,flowNode=null})=>({id,number,title,status,ownerId,flowNode}));
+  return {projectId:project.id,...graph,tasks};
+}
+function inputResourceInfo({id,name,kind,size,sha256,authorId,at}){
+  return {id,name,kind,size,sha256,authorId,at};
+}
+function matchingInput(task,authorId,name,sha256){
+  return task.resources.find(file=>file.authorId===authorId&&file.name===name&&file.sha256===sha256);
+}
 function flowNames(graph){
   const names=new Map(graph?.nodes.map(n=>[n.id,n.name])??defaultFlowNames);
   names.set(null,'未指定');
@@ -157,6 +173,16 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
   const documentsFor=(p,uid,locale)=>projectDocuments({...p,repositories:readableRepositories(p,state.users.find(user=>user.id===uid))},[...state.users,...Object.values(state.historicalPeople||{})],uid,locale);
   const syncPayload=(p,uid,scope='all')=>({...workspaceDocuments(documentsFor(p,uid),scope),syncScope:scope,syncSnapshot:{projectId:p.id,accountId:uid,scope},...(['all','tasks'].includes(scope)?{taskSnapshot:{projectId:p.id,accountId:uid,retainedTaskIds:accountTasks(p,uid).map(task=>task.id)},nodeSync:nodeSyncPayload(p,uid)}:{}),projectFiles:['all','materials'].includes(scope)?projectFileEntries(p):[],toolFiles:['all','tools'].includes(scope)?toolFileEntries(p):[],taskFiles:['all','tasks'].includes(scope)?taskFileEntries(p,uid):[],deliveryFiles:['all','tasks','deliveries'].includes(scope)?deliveryFiles(p,uid):[]});
   const cleanFiles=plan=>cleanPurgedFiles(state,plan,uploadDir,dbPath===':memory:'?null:join(dirname(dbPath),'projects'));
+  function receiptImports(){
+    if(dbPath===':memory:')return [];
+    const file=join(dirname(dbPath),'deployment','p4-receipt-imports.json');
+    if(!existsSync(file))return [];
+    try{
+      const settings=JSON.parse(readFileSync(file,'utf8'));
+      if(Array.isArray(settings))return settings;
+    }catch{}
+    fail('后台 p4-receipt-imports.json 配置无效，请联系管理员检查',500);
+  }
   const saveProjectUpload=(req,project,user,name,maximum,options={},reservation={})=>{
     const available=storageUploadLimit(project,user.id,reservation);if(req.headers['content-length']!==undefined)assertStorageUpload(project,user.id,Number(req.headers['content-length']),reservation);
     return saveUpload(req,uploadDir,name,user.id,Math.min(maximum,available),options);
@@ -227,7 +253,7 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
     }
     if(name==='record_verified_p4_receipt'){
       const p=projectFor(user,args.projectId),task=taskFor(p,args.taskId);writable(p,task,user);requireExecutionReady(task);
-      const result=recordP4Receipt(p,task,user,args);persist();return result;
+      const result=recordP4Receipt(p,task,user,args,receiptImports());persist();return result;
     }
     if(name==='authorize_node_version'){
       const p=projectFor(user,args.projectId),task=taskFor(p,args.taskId);writable(p,task,user);requireExecutionReady(task);if(task.status==='done')fail('任务已完成');assertNodeAvailable(task,args.nodeId);
@@ -258,8 +284,25 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
     }
     const mutation=mcpMutation(user,name,args);
     if(mutation){
+      const upload=Buffer.isBuffer(mutation.body);
+      if(upload){
+        const project=projectFor(user,args.projectId),task=taskFor(project,args.taskId);
+        if(!canAdmin(project,user)&&task.ownerId!==user.id)fail('没有补充资料权限',403);
+        const previous=matchingInput(task,user.id,args.name,digest(mutation.body));
+        if(previous)return {...inputResourceInfo(previous),duplicate:true};
+      }
       const token=randomBytes(32).toString('hex');sessions.set(token,{userId:user.id,expires:Date.now()+60000});
-      try{const host=server.address().address==='::1'?'[::1]':'127.0.0.1',response=await fetch(`http://${host}:${server.address().port}/api`+mutation.path,{method:mutation.method,headers:{Cookie:'studio_session='+token,'Content-Type':'application/json'},body:JSON.stringify(mutation.body||{}),signal:AbortSignal.timeout(30000)}),result=await response.json();if(!response.ok)throw Error(result.error||'操作失败');if(name==='update_workspace')return {...result,status:'requested',requiresLocalClient:true,...(origin?{launchUrl:'agentsync://action?'+new URLSearchParams({server:origin,token:result.token})}:{}),message:'已生成当前账号的本机更新请求。本机 MCP 会直接同步；HTTP 连接需打开本机更新入口完成，尚未声称本地文件已更新。'};return result;}finally{sessions.delete(token);}
+      try{
+        const host=server.address().address==='::1'?'[::1]':'127.0.0.1';
+        const response=await fetch(`http://${host}:${server.address().port}/api`+mutation.path,{
+          method:mutation.method,headers:{Cookie:'studio_session='+token,'Content-Type':upload?'application/octet-stream':'application/json'},
+          body:upload?mutation.body:JSON.stringify(mutation.body||{}),signal:AbortSignal.timeout(30000)
+        });
+        const result=await response.json();
+        if(!response.ok)throw Error(result.error||'操作失败');
+        if(name==='update_workspace')return {...result,status:'requested',requiresLocalClient:true,...(origin?{launchUrl:'agentsync://action?'+new URLSearchParams({server:origin,token:result.token})}:{}),message:'已生成当前账号的本机更新请求。本机 MCP 会直接同步；HTTP 连接需打开本机更新入口完成，尚未声称本地文件已更新。'};
+        return result;
+      }finally{sessions.delete(token);}
     }
     const visible=publicState(user);visible.projects=visible.projects.map(project=>({...project,repositories:readableRepositories(project,user)}));const project=args.projectId?visible.projects.find(project=>project.id===args.projectId):null;
     if(name==='list_projects')return {projects:visible.projects.map(project=>({id:project.id,name:project.name,code:project.code,admin:project.admin}))};
@@ -274,7 +317,9 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
     }
     if(!project)fail('项目不存在或没有权限',404);
     if(name==='get_agent_plugin'){if(!member(project,user.id))fail('请先加入项目',403);return {plugin:currentPlugin};}
-    if(name==='list_tasks')return {tasks:project.tasks.map(({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion,editVersion=1})=>({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion,editVersion}))};
+    if(name==='get_task_flow')return taskFlowSnapshot(project);
+    if(name==='list_task_resources')return {resources:taskFor(project,args.taskId).resources.map(inputResourceInfo)};
+    if(name==='list_tasks')return {tasks:project.tasks.map(({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion,editVersion=1,flowNode=null})=>({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion,editVersion,flowNode}))};
     if(name==='get_task_context'){const task=project.tasks.find(task=>task.id===args.taskId);if(!task)fail('任务不存在',404);const context=focusedTaskContext(project,user,task),{latestSummaries,rules,...bounded}=context;return {account:{id:user.id,accountType:accountType(user)},projectId:project.id,policyVersion:project.policyVersion,task:{...bounded,reports:latestSummaries},rules,repository:context.repository||null,nextAction:context.nextAction};}
     if(name==='get_project_workflow')return {policy:project.workflowPolicy};
     if(name==='get_project_storage'){const storage=projectStorageOverview(projectFor(user,project.id));return {...storage,accounts:project.admin?storage.accounts:storage.accounts.filter(account=>account.accountId===user.id)};}
@@ -540,7 +585,7 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         const token=(req.headers.authorization||'').replace(/^Bearer /,''),action=[...clientActions.values()].find(action=>action.kind==='nodes'&&action.used&&action.expires>Date.now()&&action.leaseHash===digest(token));if(!action)fail('人工节点审核凭证无效，请从任务页重新打开',401);
         const reviewer=state.users.find(user=>user.id===action.ownerId);if(!activeAccount(reviewer))fail('审核账号已失效',403);const p=projectFor(reviewer,action.projectId),task=taskFor(p,action.taskId);writable(p,task,reviewer);requireExecutionReady(task);
         if(task.assignmentVersion!==action.assignmentVersion||p.policyVersion!==action.policyVersion)fail('任务分配或规范已更新，请刷新任务后重新审核',409);
-        if(link){const result=recordP4Receipt(p,task,reviewer,{...input,assignmentVersion:action.assignmentVersion});persist();json(res,200,result);return;}
+        if(link){const result=recordP4Receipt(p,task,reviewer,{...input,assignmentVersion:action.assignmentVersion},receiptImports());persist();json(res,200,result);return;}
         if(task.status==='done')fail('任务已完成');
         if(fileUpload){
           const nodeId=url.searchParams.get('nodeId'),path=url.searchParams.get('path');assertNodeAvailable(task,nodeId);const node=task.nodes?.find(node=>node.id===nodeId&&node.authorId===reviewer.id&&node.documentSubmitted),expected=node?.serverFiles?.find(file=>file.path===path);if(!expected)fail('附件不在人员已确认的后台提交清单内',403);
@@ -1041,8 +1086,16 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         const resource=await saveProjectUpload(req,p,user,url.searchParams.get('name'),maxUploadBytes);
         try{const fresh=authenticate(req),current=projectFor(fresh,p.id),task=taskFor(current,t.id);
          if(!canAdmin(current,fresh)&&task.ownerId!==fresh.id)fail('上传期间任务已转交，请刷新后重试',403);
+         // Two simultaneous retries can both pass the preflight check before either upload finishes.
+         if(url.searchParams.get('deduplicate')==='1'){
+           const previous=matchingInput(task,fresh.id,resource.name,resource.sha256);
+           if(previous){
+             cleanFiles({blobs:[resource.blobId]});
+             json(res,200,{...inputResourceInfo(previous),duplicate:true});return;
+           }
+         }
          assertStorageUpload(current,fresh.id,resource.size);task.resources.push(resource);for(const s of current.agentSessions.filter(s=>s.taskId===task.id))s.revoked=true;for(const i of current.invites.filter(i=>i.taskId===task.id))i.revoked=true;
-         event(current,user.id,'资料补充',`${task.title} · ${resource.name}；已有 Agent 上下文失效`,task.id);persist();json(res,201,{id:resource.id});return;
+         event(current,user.id,'资料补充',`${task.title} · ${resource.name}；已有 Agent 上下文失效`,task.id);persist();json(res,201,inputResourceInfo(resource));return;
         }catch(error){restorePersistedState();cleanFiles({blobs:[resource.blobId]});throw error;}
       }
       if(req.method==='DELETE'&&route.length===5){if(!admin)fail('需要项目管理员权限',403);if(input.confirm!==t.title)fail('请输入完整任务标题确认删除');const count=trashTask(p,t,user.id);persist();json(res,200,{ok:true,count});return;}

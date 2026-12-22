@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtempDisposableSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
+import {installAgentPlugin,updateProjectMcp} from '../lib/agent-plugin.mjs';
 import {DesktopSession} from '../lib/desktop-onboarding.mjs';
 import {rememberCheckout} from '../lib/local-checkouts.mjs';
 
@@ -31,6 +32,24 @@ function fixture(t){
  }
  return {session,copy};
 }
+
+test('Codex registers the bundled runtime once per workspace on installation and refresh',t=>{
+ const {workspace}=fixture(t).copy('p'),accountRoot=join(workspace,'accounts','u');
+ const overview={account:{id:'u'},project:{id:'p',name:'Test'},tasks:[],checkedAt:new Date().toISOString()};
+ const connection=version=>({command:join(workspace,version,'node.exe'),args:[join(workspace,version,'mcp-local.mjs'),'--workspace',workspace]});
+ const {pluginPath}=installAgentPlugin({workspace,accountRoot,mcpConfig:connection('first'),overview});
+ const check=version=>{
+  assert.deepEqual(read(join(pluginPath,'mcp.json')).mcpServers,{});
+  for(const base of [accountRoot,pluginPath])assert.deepEqual(read(join(base,'.mcp.json')).mcpServers.agentsync,connection(version));
+  const toml=readFileSync(join(accountRoot,'.codex','config.toml'),'utf8');
+  assert.equal(toml.split('[mcp_servers.agentsync]').length,2);
+  assert.ok(toml.includes(JSON.stringify(connection(version).command)));
+ };
+ check('first');
+ write(join(pluginPath,'mcp.json'),{mcpServers:{agentsync:connection('legacy')}});
+ updateProjectMcp(accountRoot,connection('next'));
+ check('next');
+});
 
 test('changing the server migrates only registered copies on the old server and refreshes authorized MCP once',async t=>{
  const {copy,session}=fixture(t),a=copy('p'),b=copy('q'),other=copy('other','http://localhost:4310');

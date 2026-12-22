@@ -1,9 +1,9 @@
 {
   "name": "agentsync-studio",
-  "version": "0.0.8",
+  "version": "0.0.10",
   "private": true,
   "license": "MIT",
   "type": "module",
-  "scripts": { "test": "node --test", "start": "node server.mjs", "start:lan": "node scripts/serve-team.mjs", "build:backend": "node scripts/build-backend.mjs", "build:desktop": "node scripts/build-desktop.mjs" },
+  "scripts": { "test": "node --test", "start": "node scripts/serve-team.mjs", "start:lan": "node scripts/serve-team.mjs", "build:backend": "node scripts/build-backend.mjs", "build:desktop": "node scripts/build-desktop.mjs" },
   "engines": { "node": ">=24" }
 }

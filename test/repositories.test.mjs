@@ -11,7 +11,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {createServer} from 'node:net';
 import {taskDirectory} from '../lib/agent-context.mjs';
 import {stageRepositoryCheckpoint,submitRepositoryCheckpoint} from '../lib/repository-checkpoints.mjs';
-import {inspectSubmittedP4Change} from '../lib/p4-receipts.mjs';
+import {inspectSubmittedP4Change,recordP4Receipt} from '../lib/p4-receipts.mjs';
 import {syncP4Workspace} from '../lib/p4.mjs';
 
 const run=(file,args,options={})=>execFileSync(file,args,{windowsHide:true,encoding:'utf8',stdio:'pipe',timeout:15000,...options});
@@ -75,6 +75,33 @@ test('isolated P4 stream and submitted change verification',{skip:!p4d},async()=
   const receipt=await inspectSubmittedP4Change({task},change,{binding});
   assert.equal(receipt.files[0].path,'src/one.txt');
   await assert.rejects(inspectSubmittedP4Change({task:{...task,paths:['other']}},change,{binding}),/授权目录/);
+  const rule='import+ src/shared/... //vendor/assets/...';
+  p4(['depot','-i'],'Depot: vendor\nType: local\nMap: vendor/...\n');
+  p4(['stream','-i'],'Stream: //demo/main\nName: main\nOwner: tester\nParent: none\nType: mainline\nParentView: noinherit\nPaths:\n\tshare ...\n\t'+rule+'\n');
+  mkdirSync(join(root,'src','shared'));
+  const imported=join(root,'src','shared','two.txt');
+  writeFileSync(imported,'imported');
+  p4(['add',imported]);
+  const linked=Number(p4(['submit','-d','import receipt verification']).match(/Change (\d+) submitted/)[1]);
+  const cross=await inspectSubmittedP4Change({task},linked,{binding});
+  assert.equal(cross.files[0].depotFile,'//vendor/assets/two.txt');
+  assert.equal(cross.files[0].path,'src/shared/two.txt');
+  const nodeId=randomUUID(),project={id:'p',events:[],repositories:[{id:'r',vcs:'p4',url:port,branch:stream}]};
+  const entry={...task,id:'t',title:'P4',assignmentVersion:1,nodes:[{id:nodeId,authorId:user}],outputs:[]};
+  const config={projectId:'p',repositoryId:'r',stream,port,paths:[rule]};
+  const submit=(rules,input=cross)=>recordP4Receipt(project,entry,{id:user},{nodeId,assignmentVersion:1,receipt:input},rules);
+  for(const override of [{projectId:'other'},{repositoryId:'other'},{stream:'//other/main'},{port:'other:1666'},{paths:[rule.replace('import+','import')]}]){
+    assert.throws(()=>submit([{...config,...override}]),/import\+/);
+  }
+  assert.throws(()=>submit([]),/import\+/);
+  const forged={...cross,files:[{...cross.files[0],depotFile:'//vendor/assets/other.txt'}]};
+  assert.throws(()=>submit([config],forged),/import\+/);
+  assert.equal(entry.outputs.length,0);
+  assert.equal(submit([config]).duplicate,false);
+  assert.equal(submit([config]).duplicate,true);
+  assert.equal(entry.outputs.length,1);
+  assert.throws(()=>submit([config],{...cross,files:[{...cross.files[0],rev:2}]}),/其他提交/);
+  await assert.rejects(inspectSubmittedP4Change({task:{...task,paths:['other']}},linked,{binding}),/授权目录/);
  }finally{
   if(server.exitCode===null)server.kill();
   await exit;

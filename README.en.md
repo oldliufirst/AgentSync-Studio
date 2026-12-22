@@ -1,8 +1,61 @@
 # AgentSync Studio
 
-[简体中文](README.md) · **English** · [Download the desktop app and server](https://github.com/oldliufirst/AgentSync-Studio/releases/latest) · [MIT license](LICENSE)
+[简体中文](README.md) · **English**
 
 **AgentSync Studio is a self-hosted workspace for developers and AI coding agents.** Keep task requirements, repository access, progress reports and review decisions together. Start a new conversation or hand work to a teammate without losing the last verified result.
+
+[Quick start](#quick-start) · [Team upgrades](#team-upgrades) · [Using and troubleshooting MCP](#using-and-troubleshooting-mcp) · [MIT license](LICENSE)
+
+## [v0.0.10 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.10)
+
+[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/AgentSyncSetup-0.0.10-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/AgentSync-Backend-0.0.10.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/SHA256SUMS.txt)
+
+- **Five new MCP tools** let agents read and edit flowcharts, link tasks in batches, and upload and verify task inputs.
+- **Administrators** can inspect unassigned tasks or another member’s tasks and update their status while keeping their own task active.
+- **P4 cross-stream receipts** now support explicitly approved `import+` directory mappings. See the [configuration example](#p4-cross-stream-receipts).
+- **Startup defaults have changed.** Both `npm start` and `Start Backend.cmd` enable team mode. Run `node server.mjs` for local access only.
+
+## Quick start
+
+The same installer and backend support English and Simplified Chinese. For an existing installation, see [Team upgrades](#team-upgrades).
+
+### Install and start the backend
+
+Install **Node.js 24 or later** on the server. Download the installer, backend ZIP and checksums above. Run these commands in the download folder and compare the hash for each filename. Extract the ZIP into a writable directory. You can skip `npm install`.
+
+~~~powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.10.zip','AgentSyncSetup-0.0.10-win-x64.exe'
+Get-Content -LiteralPath 'SHA256SUMS.txt'
+~~~
+
+Choose one command in the extracted folder and keep the terminal open.
+
+| Access | Start command | Address |
+| --- | --- | --- |
+| This computer only | `node server.mjs` | `http://127.0.0.1:4310` |
+| Trusted LAN | `npm start` or double-click `Start Backend.cmd` | Localhost and the team URL shown in the terminal, restricted to the same subnet |
+
+With multiple private interfaces, choose one with `npm start -- <LAN-IPv4>`. Keep the service off the public internet. Press Ctrl+C to stop the backend. Closing the client leaves it running.
+
+~~~powershell
+Invoke-RestMethod http://127.0.0.1:4310/api/health
+~~~
+
+The server is ready when `ok` is `true`. The root URL returns 404 by design. The database and attachments live in the server’s `data` directory.
+
+When a new database is initialized, the terminal shows the **admin** password once. Save it securely, sign in and change it. Do not share terminal logs or screenshots. For unattended setup, inject `AGENTSYNC_ADMIN_PASSWORD` (8–128 characters) from a secret manager. A supplied password is not printed. Existing databases retain their credentials.
+
+### Install the client and connect a project
+
+1. Run the Windows x64 installer and open `AgentSync.exe`. The client connects to localhost by default. On other computers, choose **Change server** at sign-in and enter the team URL from the server terminal.
+2. Platform administrators enter the admin console. Project administrators and members enter the workspace. A running backend can serve multiple clients.
+3. Use **Connect project** to choose the project, working folder and a signed-in agent. Reopen the agent in the bound folder. See the [plugin guide](docs/Plugin-guide.en.md).
+
+### Language
+
+Choose **English** or **简体中文** in the installer, on the sign-in screen or in the sidebar. Save edits before switching. The client remembers the choice on this computer. The MCP panel also has its own language button. Project content and file paths stay in their original language.
+
+For an English server terminal, run `$env:AGENTSYNC_LANG='en'` in PowerShell before starting the server. Use `zh-CN` for Simplified Chinese. API clients can request a language using `Accept-Language`.
 
 ## What you can do
 
@@ -23,6 +76,36 @@ Create a task called “Rendering performance” with a frame rate target and pe
 
 You can also type `@Rendering performance`. Use the short ID shown below the task title if two tasks have the same name. Recording progress does not commit code by default.
 
+### Edit the flowchart
+
+Project administrators can edit nodes and links under **Flow & tasks → Flowchart**. Other members can view the chart. Use **Assign tasks** under a node to link existing tasks.
+
+Left-drag on empty space to select nodes, right-drag to pan, and scroll to zoom. Ctrl+C and Ctrl+V copy the selection and its internal links. Tasks stay on the original nodes. Press Delete and confirm to remove selected nodes and their links while keeping the tasks. Use Ctrl+Z to undo the last edit.
+
+**Mark complete** turns a node green without changing task status. When the destination has an active task, its incoming links animate in the direction of the arrows. Links between two completed nodes stay still.
+
+## Using and troubleshooting MCP
+
+Codex starts the bundled Node executable through the workspace `.codex/config.toml`. The plugin supplies skills without registering a duplicate MCP server. Open a new conversation in the bound folder and try a read-only check.
+
+> Use AgentSync MCP to check my account and projects with get_identity and list_projects. Call get_task_flow to list the current project's nodes. Leave the tasks unchanged.
+
+If tools are missing, confirm that the current folder is connected. Check the backend, client and plugin versions, then reload MCP or open a new conversation. For permission errors, check project roles and the current assignee. The AgentSync skill prioritizes MCP. If a tool is unavailable, the agent should explain the gap and switch to desktop control only on explicit request.
+
+### Publish tasks, upload inputs and manage the flowchart over MCP
+
+1. Admins publish via `create_task` with `title` and `description` in `data`. Keep the returned `id` as `taskId`. Both `create_task` and `edit_task` reject unsupported fields such as `resources`, `resourceIds` and `flowNode`.
+2. Admins and the current assignee can call `upload_task_resource` with `projectId`, `taskId`, filename `name` and exactly one source. Provide UTF-8 `content` or standard `contentBase64`. The updated local MCP also accepts an account-relative `localPath` such as `AIStructure/ai-documents/<source-task-id>/notes.md` with the original filename. The file limit is 2 MiB and the JSON request limit is 3 MiB. Older local connections have a smaller line limit.
+3. Verify names, byte sizes and SHA-256 via `list_task_resources` with `projectId` and `taskId`. Retry only missing files. A matching upload by the same author with the same name and bytes returns `duplicate: true`.
+4. Members can read a project's graph and tasks via `get_task_flow` with `projectId`. Admins call `update_task_flow` with `projectId`, `expectedVersion` from the returned `version`, and the complete `nodes` and `edges` arrays. Nodes support `completed` and links support `fromSide` and `toSide`. Include the IDs of all live tasks detached by node removal in `expectedRemovedTasks`.
+5. Admins call `set_task_flow_assignments` with `projectId`, `expectedVersion` and `changes`. For example, `[{"id":"full-task-id","expected":null,"node":"login"}]` links a task with no existing node to Login. Match `expected` to the current `flowNode`. Set `node` to `null` to detach. A conflict rejects the whole batch. Read the graph again before retrying.
+
+### Manage other members’ tasks and handle edit conflicts
+
+For unassigned tasks or other assignees, administrators can use `query_task_context`, `get_task_summary` and `set_task_status` with the target project and task IDs. Omit the personal `contextId`. Execution, checkpoints and receipts remain assignee-only.
+
+For `edit_task`, copy `editVersion` and `assignmentVersion` from `list_tasks` to `data.editVersion` and `data.expectedAssignmentVersion`, respectively. Admins must give a reason to close a task outside review.
+
 ### Manage the task recycle bin over MCP
 
 Platform and project administrators can use the following tools in projects they manage. Reload the MCP connection after updating the server. Use the full task ID and title from `list_tasks` or the recycle bin.
@@ -35,15 +118,49 @@ Platform and project administrators can use the following tools in projects they
 
 Permanent deletion requires separate confirmation in the admin recycle bin. Moving a task to the bin requires the exact current task title in `confirm`. To continue working on an existing task, use `resume_task`.
 
-## Upgrading to 0.0.8
+## Team upgrades
 
-Upgrade the team server first, then update the Windows clients. Members need to sign in again after the server restarts. Project administrators can edit nodes and links under **Flow & tasks → Flowchart**. Other members can view the chart. Use **Assign tasks** under a node to link existing tasks.
+Clients check the connected server for updates. The administrator decides when to offer a new release to the team.
 
-Left-drag on empty space to select nodes, right-drag to pan, and scroll to zoom. Ctrl+C and Ctrl+V copy the selection and its internal links. Tasks stay on the original nodes. Press Delete and confirm to remove selected nodes and their links while keeping the tasks. Use Ctrl+Z to undo the last edit.
+1. Pause writes and [back up the data](#backup-and-recovery). Save external configuration and `data/deployment/p4-receipt-imports.json` separately.
+2. Upgrade the backend first. If your ZIP deployment lacks the updater, download and verify `Update-Server.ps1` above and place it in the existing server root. Keep Git checkouts clean. Run the following commands from the server root in **PowerShell 7**.
+3. Sign in again after a restart. Choose **Settings and updates → Online update** on each client. Refresh the project plugin with `update_agent_plugin`, reload MCP and run the [read-only check](#using-and-troubleshooting-mcp).
 
-**Mark complete** turns a node green without changing task status. When the destination has an active task, its incoming links animate in the direction of the arrows. Links between two completed nodes stay still.
+~~~powershell
+# Check the latest stable release
+./Update-Server.ps1 -Check
 
-The Windows client protects local MCP credentials with current-user DPAPI. Update clients sharing a credential before its first read migrates it in the private directory. Password changes revoke MCP tokens. For `edit_task`, copy editVersion and assignmentVersion from `list_tasks` to data.editVersion and data.expectedAssignmentVersion. Admins must give a reason to close a task outside review.
+# Install the specified version and restart a running Windows backend if needed
+./Update-Server.ps1 -Version 0.0.10
+~~~
+
+Omit `-Version 0.0.10` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
+
+A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
+
+On Windows the updater verifies the listener, project path and running version. After an update, or if the running version is stale, it restarts the server in the background in its original local or LAN mode and verifies both the service and the desktop installer. A synchronized server stays running. Allow for a brief interruption. See `data/deployment` for logs and the process ID.
+
+Stop the server manually on other platforms or if its identity cannot be verified, such as older versions started with a relative path and no process record. A stopped server stays stopped. Start it manually in local or LAN mode.
+
+For manual deployment, place `AgentSyncSetup-0.0.10-win-x64.exe` in `artifacts/desktop-0.0.10/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
+
+The Windows client protects local MCP credentials with current-user DPAPI. Update clients sharing a credential before its first read migrates it in the private directory. Password changes revoke MCP tokens.
+
+### P4 cross-stream receipts
+
+For P4 cross-stream receipts the backend administrator must confirm the explicit writable subtree imports in `p4 stream -o` and put the approved rules in `data/deployment/p4-receipt-imports.json`. Keep one entry per repository and refresh it after stream changes. Missing settings block cross-stream receipts. The client also verifies the live stream, submitter, client, unique mapping and authorized task paths. Keep credentials out of this file.
+
+```json
+[{
+  "projectId": "project-id",
+  "repositoryId": "repository-id",
+  "port": "p4.example:1666",
+  "stream": "//demo/main",
+  "paths": ["import+ src/shared/... //vendor/assets/..."]
+}]
+```
+
+### Backup and recovery
 
 Pause writes before upgrading. The new updater snapshots SQLite and referenced uploads into `artifacts/server-update-*/previous-data` when upgrading an existing database. Store backups privately and keep an offline copy. Back up external configuration, workspaces and repositories separately.
 
@@ -55,63 +172,19 @@ node scripts/data-backup.mjs restore ../studio-backup ../studio-recovered
 
 Use new destination directories under existing parents. Never restore from a partial directory. The updater rehearses startup on a restored copy. It attempts rollback on rehearsal failure or exit before listening. Git rollback keeps the updated branch and checks out the previous revision in detached HEAD mode. If the new server might have accepted writes, the updater preserves the current data for manual reconciliation. Verify sign-in, tasks and files in isolation. Recheck permissions and revoke obsolete credentials before reopening access.
 
-## Quick start
-
-1. Install **Node.js 24 or later** on the server computer. From [Releases](https://github.com/oldliufirst/AgentSync-Studio/releases/latest), download the backend ZIP, Windows x64 installer and SHA256SUMS.txt. Verify both downloads.
-2. Extract the backend ZIP into a writable directory. No npm install is required. Run the following command there and keep the terminal open.
-
-```sh
-node server.mjs
-```
-
-You can also run `npm start` or double-click `Start Backend.cmd`. The server listens on `127.0.0.1:4310`. Check [API health](http://127.0.0.1:4310/api/health). The root URL intentionally returns 404. Press Ctrl+C to stop the server.
-
-3. When a new database is initialized, the terminal shows the **admin** password once. Save it securely, sign in and change it. Do not share terminal logs or screenshots. For unattended setup, inject `AGENTSYNC_ADMIN_PASSWORD` (8–128 characters) from a secret manager. A supplied password is not printed. Existing databases retain their credentials.
-4. Run the Windows x64 installer and open AgentSync.exe. Administrators enter the admin console. Project admins and members enter the workspace. The client uses WebView2 and connects to the local server by default. Closing the client leaves the server running.
-5. Use **Connect project** to choose your project, working folder and agent. See the [plugin guide](docs/Plugin-guide.en.md).
-
-### Language
-
-Choose **English** or **简体中文** in the installer, on the sign-in screen or in the sidebar. Save edits before switching. The client remembers the choice on this computer. The MCP panel also has its own language button. Project content and file paths stay in their original language.
-
-For an English server terminal, run `$env:AGENTSYNC_LANG='en'` in PowerShell before starting the server. Use `zh-CN` for Simplified Chinese. API clients can request a language using `Accept-Language`.
-
-### Team deployment and updates
-
-Back up the data directory, including the database and attachments, before upgrading. For a trusted LAN, stop the local server first, run `npm run start:lan`, then choose **Change server** on the other computers. Do not expose the service to the public internet.
-
-For in-app updates, place the installer in `artifacts/desktop-0.0.8/AgentSyncSetup-0.0.8-win-x64.exe` under the server directory. Other APIs work without it. Older internal preview builds may have higher version numbers. The installer blocks downgrades.
-
-### Update the server first
-
-Clients check the connected server. Publishing on GitHub alone does not prompt the team to update. In PowerShell 7, run these commands from the server root.
-
-Back up `data` before upgrading. For the first upgrade, ZIP users can verify and copy the revised `Update-Server.ps1` from the target release into the existing server root. For a clean Git checkout, fast-forward to the revision listed on the release page. Run `./Update-Server.ps1 -Version 0.0.8` in the original directory. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
-
-```powershell
-# Check the latest stable release while the server is running
-./Update-Server.ps1 -Check
-
-# Apply the update and restart a running Windows backend automatically
-./Update-Server.ps1
-```
-
-Use `-Version 0.0.8` to select a release or `-Port 4310` to specify the listener to check. Downgrades are rejected. A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
-
-On Windows the updater verifies the listener, project path and running version. After an update, or if the running version is stale, it restarts the server in the background in its original local or LAN mode and verifies both the service and the desktop installer. A synchronized server stays running. Allow for a brief interruption. See `data/deployment` for logs and the process ID.
-
-Stop the server manually on other platforms or if its identity cannot be verified, such as older versions started with a relative path and no process record. A stopped server stays stopped. Start it as usual, then reopen the update panel in local settings on older clients.
-
 ## Build from source
 
 Use a Git checkout. The Windows build requires Windows x64, a .NET Framework 4.x C# compiler, Node.js 24+ and the WebView2 files in desktop/vendor.
 
 ```sh
+npm test
 npm run build:backend
 npm run build:desktop
 ```
 
 Build outputs appear in `artifacts/`. The server and permissions live in server.mjs and lib/. The desktop shell and embedded UI live in desktop/ and public/. The agent skills, local connection and MCP panel live in agent-plugin/ and client/. Never publish data directories, credentials, project copies or logs.
+
+[Plugin guide](docs/Plugin-guide.en.md) · [Repository integration](docs/repository-hooks.md)
 
 ## License
 

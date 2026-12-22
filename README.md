@@ -4,7 +4,58 @@
 
 **AgentSync Studio 是一个可自行部署的 AI 编程协作工具。** 它把任务要求、代码仓库、AI 助手的执行记录和验收结果放在同一处。个人开发者换个对话就能接着做，团队换人接手时也能查到上次改了什么、验证了什么、还差哪一步。
 
-[下载 Windows 客户端和后端](https://github.com/oldliufirst/AgentSync-Studio/releases/latest) · [快速开始](#快速开始) · [MIT 开源许可](LICENSE)
+[快速开始](#快速开始) · [团队升级](#团队升级) · [MCP 使用与排查](#mcp-使用与排查) · [MIT 许可](LICENSE)
+
+## [v0.0.10 发布说明](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.10)
+
+[Windows x64 安装包](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/AgentSyncSetup-0.0.10-win-x64.exe) · [后端 ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/AgentSync-Backend-0.0.10.zip) · [更新脚本](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/Update-Server.ps1) · [SHA-256 校验值](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/SHA256SUMS.txt)
+
+- **MCP 新增 5 个工具**，支持查看和编辑流程导图、批量关联任务、上传和核对任务输入附件。
+- **管理员**可以查看他人负责或尚未分配的任务并更新状态，无需切换本人正在执行的任务。
+- **P4 跨 Stream 回执**支持经后台批准的 `import+` 目录映射。[配置示例](#p4-跨-stream-回执)
+- **启动方式有变**。`npm start` 和 `Start Backend.cmd` 默认启用团队模式。仅在本机使用时请运行 `node server.mjs`。
+
+## 快速开始
+
+Windows 客户端和后端都支持简体中文和英文。已有团队请先看[升级步骤](#团队升级)。
+
+### 安装与启动后端
+
+在服务器上安装 **Node.js 24 或以上版本**。下载上方安装包、后端 ZIP 和校验文件。在下载目录运行以下命令，逐项比对文件名和 SHA-256，再将 ZIP 完整解压到可写目录。无需运行 `npm install`。
+
+~~~powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.10.zip','AgentSyncSetup-0.0.10-win-x64.exe'
+Get-Content -LiteralPath 'SHA256SUMS.txt'
+~~~
+
+在解压目录选择一种启动方式，并保持终端打开。
+
+| 使用范围 | 启动命令 | 访问地址 |
+| --- | --- | --- |
+| 仅本机 | `node server.mjs` | `http://127.0.0.1:4310` |
+| 可信局域网 | `npm start` 或双击 `Start Backend.cmd` | 本机和终端显示的团队地址，限同一子网 |
+
+多块私网网卡时，用 `npm start -- <本机局域网IPv4>` 指定网卡。不要将服务暴露到公网。按 Ctrl+C 可停止后端，关闭客户端不会停止后端。
+
+~~~powershell
+Invoke-RestMethod http://127.0.0.1:4310/api/health
+~~~
+
+返回 `ok` 为 `true` 表示后端就绪。浏览器访问根路径返回 404 是预期行为。数据库和附件位于后端 `data` 目录，升级前请备份。仓库中没有用户数据。
+
+首次初始化空数据库时，管理员账号为 `admin`。随机密码只在启动终端的 `Initial password` 行显示一次，请安全保存并在登录后修改。不要分享终端截图或记录首次启动日志。自动部署时可通过密钥管理工具向启动进程注入 `AGENTSYNC_ADMIN_PASSWORD`（8–128 位），此时不会打印密码。已有数据库不会重设密码。服务仅供本机和可信局域网使用。
+
+### 安装客户端并接入项目
+
+1. 运行 Windows x64 安装包，打开 `AgentSync.exe`。客户端默认连接本机，其他电脑在登录页选择「更换服务器」，填写终端显示的团队地址。
+2. 平台管理员登录后进入管理后台，项目管理员和成员进入项目工作台。已有后台无需重复启动。
+3. 点击「一键项目接入」，选择项目、日常工作目录和已登录的 Agent。在绑定目录重新打开 Agent。详见[插件指南](docs/AgentSync插件使用指南.html)。
+
+### 切换语言
+
+安装程序、登录页和工作台侧栏都可以选择 **简体中文** 或 **English**。切换前请保存编辑内容，客户端会记住本机选择。Agent 项目面板也可单独切换语言。项目名称、任务正文、资料和文件路径保留原文。
+
+后端终端默认跟随系统语言。在 PowerShell 中先运行 `$env:AGENTSYNC_LANG='en'` 或 `$env:AGENTSYNC_LANG='zh-CN'`，再启动后端即可指定语言。API 请求可通过 `Accept-Language` 指定语言。
 
 ## 用它能做什么
 
@@ -25,6 +76,36 @@
 
 也可以输入 `@渲染优化`。遇到同名任务时，用任务详情顶部的短 ID 指定具体任务。阶段记录与代码提交分开管理，记录进度不会默认提交代码。
 
+### 编辑流程导图
+
+项目管理员可以在「流程与任务 → 流程导图」中编辑节点和连线，其他成员可查看导图。已有任务会保留，可在节点下点击「指定任务」建立关联。
+
+左键拖动空白处框选，右键平移，滚轮缩放。按 Ctrl+C、Ctrl+V 可复制选中节点及其内部连线，任务仍关联原节点。按 Del 并确认后删除所选节点和相关连线，任务保留。按 Ctrl+Z 可撤销最近一次编辑。
+
+「标记完成」会把节点变为绿色，不会更改任务状态。下游节点有进行中的任务时，连线沿箭头方向流动。两端都已标记完成时，连线保持静止。
+
+## MCP 使用与排查
+
+Codex 通过工作区 `.codex/config.toml` 启动客户端自带的 Node，插件负责提供技能，避免重复注册 MCP。 在绑定的工作目录打开新对话，先做一次只读检查。
+
+> 请通过 AgentSync MCP 调用 get_identity 和 list_projects 核对账号和项目，再用 get_task_flow 列出当前项目的节点。不要修改任务。
+
+如果没有发现工具，先确认当前目录已完成项目接入，再核对后台、客户端和插件版本，重新加载 MCP 或新建对话。已连接但提示权限不足时，核对项目角色和任务负责人。使用 AgentSync 技能时优先调用 MCP，缺少工具应先说明原因，仅在用户明确要求时切换到电脑操作。
+
+### 通过 MCP 发布任务、上传附件和维护流程导图
+
+1. 管理员用 `create_task` 发布任务，在 `data` 中填写 `title` 和 `description` 等任务字段。保留返回的 `id` 作为 `taskId`。`create_task` 和 `edit_task` 会拒绝 `resources`、`resourceIds` 和 `flowNode` 等不支持的字段。
+2. 管理员或当前负责人用 `upload_task_resource` 为任务添加输入附件。传入 `projectId`、`taskId`、文件名 `name` 和一项文件来源。文本用 `content`，二进制用 `contentBase64`，更新后的本机 MCP 也可用相对当前账号的 `localPath`，例如 `AIStructure/ai-documents/<来源任务ID>/需求.md`，文件名须一致。单文件最多 2 MiB，JSON 请求最多 3 MiB。旧版本机连接还受单行长度限制。
+3. 用 `list_task_resources` 按 `projectId` 和 `taskId` 核对名称、字节数和 SHA-256。上传失败只补传缺失附件。同一上传人再次上传同名同内容的文件时，已有匹配记录会返回 `duplicate: true`。
+4. 项目成员用 `get_task_flow` 读取 `projectId` 对应的导图和任务。管理员用 `update_task_flow` 传入 `projectId`、`expectedVersion`（读取的 `version`）、完整 `nodes` 和 `edges`。节点支持 `completed`，连线支持 `fromSide` 和 `toSide`。删除节点前，在 `expectedRemovedTasks` 中列出会解除关联的全部有效任务 ID。
+5. 管理员用 `set_task_flow_assignments` 传入 `projectId`、`expectedVersion` 和 `changes` 批量调整任务。示例 `[{"id":"任务完整ID","expected":null,"node":"login"}]` 将未关联的任务移到登录节点。`expected` 必须匹配原 `flowNode`，目标 `node` 为 `null` 时解除关联。出现冲突先重新读取导图，整批修改均不会生效。
+
+### 管理他人任务与编辑冲突
+
+管理员处理他人或未分配的任务时，`query_task_context`、`get_task_summary`、`set_task_status` 传目标项目和任务 ID，不传个人 `contextId`。执行任务、记录进度节点和提交版本回执仍需由当前负责人完成。
+
+调用 `edit_task` 前请从 `list_tasks` 读取最新版本，将 `editVersion` 和 `assignmentVersion` 分别填入 `data.editVersion` 和 `data.expectedAssignmentVersion`。管理员跳过审核直接关闭任务时需说明原因。
+
 ### 通过 MCP 管理任务回收站
 
 平台管理员和项目管理员可在有管理权限的项目中使用以下工具。升级服务端后，重新加载 MCP 连接即可刷新工具列表。请从 `list_tasks` 或回收站查询结果中复制任务的完整 ID 和标题。
@@ -37,17 +118,50 @@
 
 永久删除请由管理员在回收站中单独确认。MCP 仅支持移入回收站，要求 `confirm` 与当前完整任务标题完全一致。继续处理已有任务请用 `resume_task`。
 
-## 0.0.8 升级注意事项
+## 团队升级
 
-先升级团队后台，再更新 Windows 客户端。后台重启后成员需要重新登录。项目管理员可以在「流程与任务 → 流程导图」中编辑节点和连线，其他成员可查看导图。已有任务会保留，可在节点下点击「指定任务」建立关联。
+客户端从当前连接的后台检查更新。由管理员决定何时向团队提供新版。
 
-左键拖动空白处框选，右键平移，滚轮缩放。按 Ctrl+C、Ctrl+V 可复制选中节点及其内部连线，任务仍关联原节点。按 Del 并确认后删除所选节点和相关连线，任务保留。按 Ctrl+Z 可撤销最近一次编辑。
+1. 暂停写入并[备份数据](#备份与恢复)。另行保存外部配置和 `data/deployment/p4-receipt-imports.json`。
+2. 先升级后台。ZIP 部署若缺少更新脚本，请下载并校验本页的 `Update-Server.ps1`，放到原后端根目录。Git 部署请保持工作区干净。用 **PowerShell 7** 在后端根目录运行以下命令。
+3. 后台重启后重新登录。客户端在「设置与更新 → 在线更新」升级。更新项目插件（可在对话中请求 `update_agent_plugin`），重新加载 MCP，再按[只读示例](#mcp-使用与排查)核对。
 
-「标记完成」会把节点变为绿色，不会更改任务状态。下游节点有进行中的任务时，连线沿箭头方向流动。两端都已标记完成时，连线保持静止。
+~~~powershell
+# 检查最新正式版
+./Update-Server.ps1 -Check
 
-Windows 本机 MCP 凭据由当前 Windows 用户的 DPAPI 保护。默认私有目录的旧凭据在新版首次读取时迁移。请先更新共用同一凭据的客户端，再重新加载 MCP。修改密码会撤销原 MCP 令牌。调用 `edit_task` 前请从 `list_tasks` 读取最新版本，在 data 中传入 editVersion 并将 assignmentVersion 填入 expectedAssignmentVersion。管理员跳过审核直接关闭任务时需说明原因。
+# 更新到指定版本，按需重启运行中的 Windows 后端
+./Update-Server.ps1 -Version 0.0.10
+~~~
 
-新版更新脚本在升级已有数据库前生成 `artifacts/server-update-*/previous-data`。快照包括 SQLite 数据和引用的上传文件，不包括工作区、远端仓库、安装包和外部配置。请在限制访问的目录保管备份，另存离线副本。失败时保留的 .partial-* 目录不可用于恢复。
+省略 `-Version 0.0.10` 可升级到最新正式版，自定义端口时加 `-Port 端口号`。脚本默认检查 4310，拒绝降级。较早的内部预览版可能版本号更高，请在独立目录验证。原版 0.0.4 ZIP 用户需先停服，用修订版后端包覆盖程序文件，保留 `data` 和 `artifacts`，以支持平滑停止。
+
+- Git 源码部署要求工作区干净，按官方版本标签快进。解压包部署会先在 `artifacts/server-update-*/previous` 备份即将覆盖的文件。两种方式都保留 `data`。
+- 脚本校验 GitHub 正式版附件的 SHA256，将同版本 Windows 安装包放到服务端。版本已一致时也能补齐缺失的安装包。
+- Windows 下，脚本会核对当前目录、监听进程和运行版本。文件更新成功或进程仍在运行旧版时，会按原来的本机或局域网模式在后台重启，并校验服务版本和客户端安装包。重复执行不会重启已同步的服务。重启会短暂中断连接，请在维护窗口操作。进程号和日志位于 `data/deployment`。
+- 如果旧版以相对路径启动且没有进程记录，或无法核实服务身份，请先手动停服。非 Windows 系统也请先停服。原先未运行的服务不会自动启动，请按原方式执行 `node server.mjs` 或 `node scripts/serve-team.mjs 局域网IPv4地址`。
+
+手动部署时，将 `AgentSyncSetup-0.0.10-win-x64.exe` 放到后端的 `artifacts/desktop-0.0.10/` 下。通过 `/api/client/desktop-release` 查看安装包版本和摘要，通过 `/api/client/desktop-download` 下载安装包。缺少安装包时，其他业务 API 仍可使用。
+
+Windows 本机 MCP 凭据由当前 Windows 用户的 DPAPI 保护。默认私有目录的旧凭据在新版首次读取时迁移。请先更新共用同一凭据的客户端，再重新加载 MCP。修改密码会撤销原 MCP 令牌。
+
+### P4 跨 Stream 回执
+
+P4 跨 Stream 回执只接受明确的 `import+` 目录映射。后台管理员核对 `p4 stream -o` 中的 Paths 后，把批准的映射写入 `data/deployment/p4-receipt-imports.json`。同一仓库的映射放在同一条记录中，Stream 调整后同步更新。文件缺失时拒绝跨 Stream 回执。客户端还会核对当前 Stream、提交人、Client、唯一工作区映射和任务授权目录。文件不需要密码或票据。
+
+```json
+[{
+  "projectId": "project-id",
+  "repositoryId": "repository-id",
+  "port": "p4.example:1666",
+  "stream": "//demo/main",
+  "paths": ["import+ src/shared/... //vendor/assets/..."]
+}]
+```
+
+### 备份与恢复
+
+新版更新脚本在升级已有数据库前生成 `artifacts/server-update-*/previous-data`。快照包括 SQLite 数据和引用的上传文件，不包括工作区、远端仓库、安装包和外部配置。请在限制访问的目录保管备份，另存离线副本。失败时保留的 `.partial-*` 目录不可用于恢复。
 
 在服务端根目录运行以下命令。目标父目录需已存在，目标目录必须是新目录。
 
@@ -59,79 +173,22 @@ node scripts/data-backup.mjs restore ../studio-backup ../studio-recovered
 
 升级前暂停写入。恢复时先隔离旧服务，把恢复目录作为匹配版本后端的 data 目录，在本机核验登录、任务和附件。恢复会回到快照时的权限及凭据状态，重新核对并撤销失效授权后再开放访问。升级脚本会在独立副本上演练恢复和启动。演练失败或新进程在监听前退出时，脚本尝试恢复原程序和原运行状态。Git 部署回退至原提交的分离 HEAD。若新版可能已接收写入，脚本保留现场并停止，请人工核对增量数据再恢复。
 
-## 快速开始
+## 从源码构建
 
-Windows x64 客户端用于管理项目、账号和任务。Node.js 后端提供 API、MCP 和数据存储，可运行在本机或可信局域网内的独立电脑上。
-
-从 [GitHub Releases](https://github.com/oldliufirst/AgentSync-Studio/releases) 下载后端 ZIP 和 Windows x64 安装包，核对 SHA256SUMS.txt。将 ZIP 完整解压至可写目录，无需运行 npm install。
-
-## 切换语言
-
-安装程序、登录页和工作台侧栏都可以选择 **简体中文** 或 **English**。切换前请保存编辑内容，客户端会记住本机选择。Agent 项目面板也可单独切换语言。项目名称、任务正文、资料和文件路径保留原文。
-
-后端终端默认跟随系统语言。在 PowerShell 中先运行 `$env:AGENTSYNC_LANG='en'` 或 `$env:AGENTSYNC_LANG='zh-CN'`，再启动后端即可指定语言。API 请求可通过 `Accept-Language` 指定语言。
-
-## 启动后端
-
-需要 Node.js 24 或以上版本。在后端解压目录或仓库根目录运行以下命令，保持终端打开。
+本地构建需要 Windows x64、.NET Framework 4.x 编译器、Node.js 24 和 `desktop/vendor` 中的 WebView2 依赖。
 
 ~~~powershell
-npm start
-~~~
-
-也可以直接运行 node server.mjs 或双击 Start Backend.cmd。默认监听 127.0.0.1:4310。按 Ctrl+C 停止后端。关闭客户端不会停止后端。
-
-~~~powershell
-Invoke-RestMethod http://127.0.0.1:4310/api/health
-~~~
-
-返回 ok 为 true 表示后端就绪。浏览器访问根路径返回 404 是预期行为。数据库和附件位于本机 data 目录，升级前请备份。仓库中没有用户数据。
-
-首次初始化空数据库时，管理员账号为 `admin`。随机密码只在启动终端的 `Initial password` 行显示一次，请安全保存并在登录后修改。不要分享终端截图或记录首次启动日志。自动部署时可通过密钥管理工具向启动进程注入 `AGENTSYNC_ADMIN_PASSWORD`（8–128 位），此时不会打印密码。已有数据库不会重设密码。服务仅供本机和可信局域网使用。
-
-## 更新服务端与团队客户端
-
-客户端只向当前连接的服务端检查更新。GitHub 发布新版后，管理员可以决定团队何时升级。请在服务端根目录用 PowerShell 7 运行以下命令。
-
-每次升级前先备份 `data`。首次从早期版本接入时，ZIP 用户可从目标版本发布页下载并校验新版 `Update-Server.ps1`，放在原服务端根目录。Git 用户请确认工作区干净并快进到发布页标明的修订提交。然后在原目录运行 `./Update-Server.ps1 -Version 0.0.8`。已安装原版 0.0.4 的 ZIP 用户如需完整的平滑停止支持，请先停服，再用修订版后端包覆盖程序文件，保留原 `data` 和 `artifacts`。
-
-~~~powershell
-# 仅检查正式版，可在服务运行时执行
-./Update-Server.ps1 -Check
-
-# 更新至最新正式版，自动重启运行中的 Windows 后端
-./Update-Server.ps1
-~~~
-
-要统一到指定版本，可用 `./Update-Server.ps1 -Version 0.0.8` 代替第二条命令。自定义监听端口时加上 `-Port 端口号`，默认检查 4310。脚本会拒绝降级。
-
-- Git 源码部署要求工作区干净，按官方版本标签快进。解压包部署会先在 `artifacts/server-update-*/previous` 备份即将覆盖的文件。两种方式都保留 `data`。
-- 脚本校验 GitHub 正式版附件的 SHA256，将同版本 Windows 安装包放到服务端。版本已一致时也能补齐缺失的安装包。
-- Windows 下，脚本会核对当前目录、监听进程和运行版本。文件更新成功或进程仍在运行旧版时，会按原来的本机或局域网模式在后台重启，并校验服务版本和客户端安装包。重复执行不会重启已同步的服务。重启会短暂中断连接，请在维护窗口操作。进程号和日志位于 `data/deployment`。
-- 如果旧版以相对路径启动且没有进程记录，或无法核实服务身份，请先手动停服。非 Windows 系统也请先停服。原先未运行的服务不会自动启动，请按原方式执行 `node server.mjs` 或 `node scripts/serve-team.mjs 局域网IPv4地址`。服务就绪后，旧客户端重新打开「本机设置 → 工具与更新」，点击「在线更新」。
-
-## 桌面客户端
-
-管理员登录后自动进入管理后台，项目管理员和普通成员进入项目工作台。使用维护者发布的 Windows x64 安装包，安装后打开 AgentSync.exe。默认连接本机服务，其他电脑可在登录页选择“更换服务器”。团队模式由后端管理员单独运行 npm run start:lan，不能与本机模式同时占用同一个端口。
-
-本地构建需要 Windows x64、.NET Framework 4.x 编译器、Node.js 24 和 desktop/vendor 中的 WebView2 依赖。
-
-~~~powershell
+npm test
+npm run build:backend
 npm run build:desktop
 ~~~
-
-安装包和 SHA256 回执生成在 artifacts/desktop-0.0.8/。服务端从该位置读取安装包，提供 /api/client/desktop-release 和 /api/client/desktop-download。没有安装包时，其他业务 API 仍可使用。
-
-## 目录与验证
 
 - server.mjs 和 lib/ 提供服务、权限校验及任务逻辑。
 - desktop/ 和 public/ 是 EXE 外壳与内嵌界面源码。WebView2 在 EXE 内加载资源。
 - agent-plugin/ 和 client/ 包含项目技能、本机连接和 MCP 面板。
 - [桌面接入](docs/桌面EXE接入说明.md) · [插件指南](docs/AgentSync插件使用指南.html) · [仓库集成](docs/repository-hooks.md)
 
-## 发布
-
-从 Git 工作区执行 npm run build:backend 和 npm run build:desktop，产物位于 artifacts。每次发布递增版本号，使用对应的 Git 标签。不要上传 data、个人项目、令牌、日志、备份或测试配置。旧内部预览版版本号可能较高，请先备份并在独立目录验证，安装程序会阻止覆盖降级。
+构建产物位于 `artifacts/`。每次发布递增版本号，使用对应的 Git 标签。不要上传 data、个人项目、令牌、日志、备份或测试配置。
 
 ## 许可
 

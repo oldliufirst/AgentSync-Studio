@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {mkdirSync,mkdtempDisposableSync,writeFileSync} from 'node:fs';
+import {mkdirSync,mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {after,before,test} from 'node:test';
@@ -10,7 +10,7 @@ import {createLocalMcp} from '../lib/local-mcp.mjs';
 
 const names=['delete_task','list_recycled_tasks','restore_task'];
 const password=randomUUID();
-let app,origin,admin;
+let app,origin,admin,uploads;
 
 async function post(path,data,headers={}){
   const response=await fetch(origin+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
@@ -48,13 +48,14 @@ async function task(scope,title,parentId){
   return {...scope,taskId:id};
 }
 before(async()=>{
-  app=createApp({dbPath:':memory:',initialPassword:password});
+  uploads=mkdtempDisposableSync(join(tmpdir(),'agentsync-mcp-inputs-'));
+  app=createApp({dbPath:':memory:',uploadDir:uploads.path,initialPassword:password});
   app.server.listen(0,'127.0.0.1');
   await once(app.server,'listening');
   origin='http://127.0.0.1:'+app.server.address().port;
   admin=await login('admin');
 });
-after(()=>app.close());
+after(()=>{app.close();uploads.remove();});
 
 async function patchFlow(scope,data,status=200,user=admin){
   const response=await fetch(origin+'/api/projects/'+scope.projectId+'/task-flow',{
@@ -262,6 +263,113 @@ test('invalid graphs and unauthorized edits never change the flow',async()=>{
   assert.deepEqual((await readProject(scope,viewer)).taskFlow,{version:1,nodes:graph.nodes,edges:graph.edges});
 });
 
+test('MCP reads the initial flow, saves complete graphs and moves tasks with concurrency checks',async()=>{
+  const scope=await project('MAPMCP');
+  const a=await task(scope,'one'),b=await task(scope,'two');
+  const read=()=>admin.call('get_task_flow',scope);
+  const initial=await read();
+  assert.equal(initial.version,0);
+  assert.deepEqual(initial.nodes.map(node=>node.id),['login','lobby','match','battle','result','end']);
+  assert.deepEqual(initial.nodes[1],{id:'lobby',name:'游戏大厅',x:344,y:64});
+  assert.equal(initial.edges.length,5);
+  assert.deepEqual(initial.tasks.map(t=>t.flowNode),[null,null]);
+  const nodes=[{id:'a',name:'第一步',x:0,y:1,completed:true},{id:'b',name:'下一步',x:200,y:2}];
+  const edges=[{from:'a',to:'b',fromSide:'bottom',toSide:'top'}];
+  const save=(data,error=false)=>admin.call('update_task_flow',{...scope,...data},error);
+  const move=(changes,error=false,expectedVersion=1)=>admin.call('set_task_flow_assignments',{...scope,expectedVersion,changes},error);
+  await save({nodes,edges},true);
+  assert.equal((await save({nodes,edges,expectedVersion:0})).version,1);
+  await save({nodes:[],edges:[],expectedVersion:0},true);
+  await save({nodes,edges:[{from:'b',to:'b'}],expectedVersion:1},true);
+  const changes=[{id:a.taskId,expected:null,node:'a'},{id:b.taskId,expected:null,node:'b'}];
+  await move(changes,true,0);
+  await move(changes);
+  const current=await read();
+  assert.deepEqual(current.nodes,nodes);
+  assert.deepEqual(current.edges,edges);
+  assert.deepEqual(current.tasks.map(t=>t.flowNode),['a','b']);
+  assert.deepEqual((await admin.call('list_tasks',scope)).tasks.map(t=>t.flowNode),['a','b']);
+  const detach={id:a.taskId,expected:'a',node:null};
+  await move([detach,changes[1]],true);
+  await move([detach,{id:b.taskId,expected:'b',node:'unknown'}],true);
+  await move([{...detach,expected:7}],true);
+  await save({expectedVersion:1,nodes:[],edges:[]},true);
+  await save({expectedVersion:1,nodes:[],edges:[],expectedRemovedTasks:[a.taskId]},true);
+  assert.deepEqual(await read(),current);
+  await move([detach]);
+  await save({expectedVersion:1,nodes:[],edges:[],expectedRemovedTasks:[b.taskId]});
+  const cleared=await read();
+  assert.deepEqual([cleared.version,cleared.nodes,cleared.edges],[2,[],[]]);
+  assert.deepEqual(cleared.tasks.map(t=>t.flowNode),[null,null]);
+});
+
+test('MCP task inputs preserve exact text and binary bytes, expose receipts and reject silent attachment loss',async()=>{
+  const scope=await project('INPUTMCP');
+  const data={title:'输入资料',description:'MD 和二进制'};
+  for(const bad of [{resources:[{name:'a.md',contentBase64:'YQ=='}]},{resourceIds:['f']},{attachments:[]},{flowNode:'login'}]){
+    await admin.call('create_task',{...scope,data:{...data,...bad}},true);
+  }
+  assert.deepEqual((await admin.call('list_tasks',scope)).tasks,[]);
+  const {id:taskId}=await admin.call('create_task',{...scope,data:{...data,ownerId:null,repositoryId:null,paths:[]}});
+  const target={...scope,taskId};
+  const send=(file,error=false)=>admin.call('upload_task_resource',{...target,...file},error);
+  const list=async()=>(await admin.call('list_task_resources',target)).resources;
+  await admin.call('edit_task',{...target,data:{editVersion:1,expectedAssignmentVersion:1,resources:[]}},true);
+  for(const bad of [{},{content:''},{contentBase64:'not valid'},{content:'abc',contentBase64:'YQ=='},
+    {content:'a',name:'../x'},{localPath:'notes.md'},{content:'测'.repeat(700000)}]){
+    await send({name:'notes.md',...bad},true);
+  }
+  assert.deepEqual(await list(),[]);
+  const content='# 文档  \r\n精确匹配 \n',name='交接 + #1.md';
+  const replies=await Promise.all([send({name,content}),send({name,content})]);
+  const receipt=replies.find(item=>!item.duplicate);
+  assert.deepEqual(replies.find(item=>item.duplicate),{...receipt,duplicate:true});
+  assert.equal(receipt.name,name);
+  assert.equal(receipt.size,Buffer.byteLength(content));
+  assert.equal(receipt.sha256,createHash('sha256').update(content).digest('hex'));
+  assert.deepEqual(await list(),[receipt]);
+  assert.deepEqual(await send({name,contentBase64:Buffer.from(content).toString('base64')}),{...receipt,duplicate:true});
+  assert.equal((await admin.call('get_task_context',target)).task.resources[0].excerpt,content);
+  const bytes=Buffer.from([0,255,16,0,254]);
+  const binary=await send({name:'asset.bin',contentBase64:bytes.toString('base64')});
+  assert.equal((await list()).length,2);
+  for(const [file,expected] of [[receipt,Buffer.from(content)],[binary,bytes]]){
+    assert.ok(!('blobId' in file||'content' in file||'data' in file));
+    const response=await fetch(origin+'/api/projects/'+scope.projectId+'/tasks/'+taskId+'/resources/'+file.id,{headers:{cookie:admin.cookie}});
+    assert.equal(response.status,200);
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()),expected);
+  }
+  await admin.call('delete_task',{...target,confirm:data.title});
+  await send({name,content},true);
+  await admin.call('list_task_resources',target,true);
+  assert.deepEqual((await admin.call('get_task_flow',scope)).tasks,[]);
+});
+
+test('flow and resource tools enforce project access, admin and assignee roles',async()=>{
+  const scope=await project('MAPACCESS'),foreign=await project('MAPFOREIGN');
+  const {id:userId}=await admin.call('create_account',{data:{username:'mapUser',name:'Viewer',password,accountType:'member'}});
+  await admin.call('add_project_member',{...scope,userId,roleIds:['dev']});
+  const viewer=await login('mapUser');
+  const tools=(await viewer.tools('en')).map(t=>t.name);
+  assert.ok(tools.includes('get_task_flow')&&tools.includes('upload_task_resource'));
+  assert.ok(!tools.includes('update_task_flow')&&!tools.includes('set_task_flow_assignments'));
+  const first=await task(scope,'unassigned');
+  await viewer.call('get_task_flow',scope);
+  await viewer.call('get_task_flow',foreign,true);
+  await viewer.call('update_task_flow',{...scope,expectedVersion:0,nodes:[],edges:[]},true);
+  await viewer.call('set_task_flow_assignments',{...scope,expectedVersion:0,changes:[{id:first.taskId,expected:null,node:'end'}]},true);
+  const input={...first,name:'notes.md',content:'Hello'};
+  await viewer.call('upload_task_resource',input,true);
+  await admin.call('assign_task',{...first,ownerId:userId});
+  const uploaded=await viewer.call('upload_task_resource',input);
+  assert.equal(uploaded.authorId,userId);
+  assert.deepEqual((await viewer.call('list_task_resources',first)).resources,[uploaded]);
+  await viewer.call('list_task_resources',{...first,...foreign},true);
+  await viewer.call('upload_task_resource',{...input,...foreign},true);
+  await admin.call('upload_task_resource',{...input,...foreign},true);
+  await admin.call('upload_task_resource',{...input,taskId:'../tasks'},true);
+});
+
 test('edits require both current versions and reject stale changes',async()=>{
   const scope=await project('EDIT'),target=await task(scope,'original');
   const [row]=(await admin.call('list_tasks',scope)).tasks;
@@ -344,10 +452,83 @@ test('project admins are limited to their projects and members cannot discover o
       await user.call(name,accountType==='member'?args:{...args,...other},true);
     }
     if(accountType==='projectAdmin'){
+      const flow={nodes:[{id:'n',name:'Node',x:0,y:0}],edges:[],expectedVersion:0};
+      await user.call('update_task_flow',{...other,...flow},true);
+      await user.call('update_task_flow',{...scope,...flow});
+      const changes=[{id:target.taskId,node:'n',expected:null}];
+      await user.call('set_task_flow_assignments',{...scope,expectedVersion:1,changes});
+      assert.equal((await user.call('get_task_flow',scope)).tasks[0].flowNode,'n');
+      await user.call('upload_task_resource',{...target,name:'input.md',content:'test'});
+      assert.equal((await user.call('list_task_resources',target)).resources.length,1);
       await user.call('delete_task',{...target,confirm:'权限测试'});
       assert.equal((await user.call('list_recycled_tasks',scope)).tasks[0].id,target.taskId);
       await user.call('restore_task',target);
     }
+  }
+});
+
+test('managers use local MCP on other and unassigned tasks without taking ownership or changing the selected task',async()=>{
+  const scope=await project('MANAGERS'),other=await project('NOACCESS');
+  const target=await task(scope,'managed'),unassigned=await task(scope,'unassigned');
+  const accounts={};
+  for(const type of ['projectAdmin','member']){
+    const username='managed'+type;
+    const {id:userId}=await admin.call('create_account',{data:{username,name:username,password,accountType:type}});
+    await admin.call('add_project_member',{...scope,userId,roleIds:['dev']});
+    accounts[type]={...await login(username),userId};
+  }
+  await admin.call('assign_task',{...target,ownerId:accounts.member.userId});
+  await admin.call('upload_task_resource',{...target,name:'notes.md',content:'Release criteria'});
+  using tmp=mkdtempDisposableSync(join(tmpdir(),'agentsync-manager-'));
+  const previous=process.env.AGENTSYNC_HOME;
+  process.env.AGENTSYNC_HOME=tmp.path;
+  try{
+    mkdirSync(join(tmp.path,'.agentsync'));
+    writeFileSync(join(tmp.path,'.agentsync','project.json'),JSON.stringify(scope));
+    const remote=accounts.projectAdmin;
+    for(const actor of [admin,remote,accounts.member]){
+      const {id:accountId}=await actor.call('get_identity');
+      const marker=join(tmp.path,'accounts',accountId,'.agentsync','plugin');
+      mkdirSync(marker,{recursive:true});
+      const remembered=join(marker,'last-task.json'),prior=JSON.stringify({taskId:randomUUID()});
+      writeFileSync(remembered,prior);
+      const local=client(createLocalMcp({origin,accountId,token:actor.token},tmp.path));
+      if(actor===accounts.member){
+        for(const mcp of [actor,local]){
+          await mcp.call('query_task_context',unassigned,true);
+          await mcp.call('get_task_summary',unassigned,true);
+          await mcp.call('set_task_status',{...unassigned,status:'active'},true);
+        }
+        continue;
+      }
+      for(const mcp of [actor,local]){
+        const result=await mcp.call('query_task_context',{...target,kind:'resources'});
+        assert.equal(result.items[0].content,'Release criteria');
+        assert.equal((await mcp.call('get_task_summary',target)).taskId,target.taskId);
+        assert.equal((await mcp.call('get_task_summary',unassigned)).taskId,unassigned.taskId);
+        await mcp.call('resume_task',target,true);
+      }
+      await local.call('query_task_context',{...target,contextId:'wrong'},true);
+      await local.call('set_task_status',{...target,contextId:'wrong',status:'active'},true);
+      await local.call('set_task_status',{...target,expectedStatus:'review',status:'active'},true);
+      await local.call('set_task_status',{...target,status:'done'},true);
+      await local.call('set_task_status',{...target,expectedStatus:'todo',status:'active'});
+      await local.call('set_task_status',{...target,expectedStatus:'active',status:'todo'});
+      await local.call('set_task_status',{...unassigned,status:'active'});
+      await local.call('set_task_status',{...unassigned,status:'todo'});
+      await local.call('get_task_summary',{...target,...other},true);
+      if(actor===remote){
+        const foreign=await task(other,'forbidden');
+        await actor.call('query_task_context',foreign,true);
+        await actor.call('set_task_status',{...foreign,status:'active'},true);
+      }
+      assert.equal(readFileSync(remembered,'utf8'),prior);
+    }
+    const [row,free]=(await admin.call('list_tasks',scope)).tasks;
+    assert.deepEqual([row.ownerId,row.status,free.ownerId,free.status],[accounts.member.userId,'todo',null,'todo']);
+  }finally{
+    if(previous===undefined)delete process.env.AGENTSYNC_HOME;
+    else process.env.AGENTSYNC_HOME=previous;
   }
 });
 
@@ -375,6 +556,30 @@ test('local MCP forwards reversible tools, advertises risk and enforces the boun
       assert.equal(tool.annotations.readOnlyHint,name==='list_recycled_tasks');
       assert.equal(tool.annotations.destructiveHint,['delete_task','purge_task'].includes(name));
     }
+    for(const name of ['get_task_flow','update_task_flow','set_task_flow_assignments','list_task_resources','upload_task_resource']){
+      const tool=tools.find(t=>t.name===name);
+      assert.ok(tool&&capabilities.includes(name));
+      assert.doesNotMatch(tool.description,/[\u3400-\u9fff]/);
+      assert.equal(tool.annotations.readOnlyHint,['get_task_flow','list_task_resources'].includes(name));
+    }
+    await local.call('get_task_flow',other,true);
+    await local.call('update_task_flow',{...other,expectedVersion:0,nodes:[],edges:[]},true);
+    const changes=[{id:target.taskId,expected:null,node:'login'}];
+    await local.call('set_task_flow_assignments',{...scope,expectedVersion:0,changes});
+    assert.equal((await local.call('get_task_flow',scope)).tasks[0].flowNode,'login');
+    const docs='AIStructure/ai-documents/'+randomUUID();
+    const root=join(workspace.path,'accounts',accountId);
+    mkdirSync(join(root,docs),{recursive:true});
+    const name='交接说明.md',content=Buffer.from('# 原始字节\r\n');
+    writeFileSync(join(root,docs,name),content);
+    const payload={...target,name,localPath:docs+'/'+name};
+    await local.call('upload_task_resource',{...payload,...other},true);
+    await local.call('upload_task_resource',{...payload,localPath:'../'+name},true);
+    await local.call('upload_task_resource',{...payload,localPath:'.agentsync/project.json',name:'project.json'},true);
+    await local.call('upload_task_resource',{...payload,content:'ignore'},true);
+    const receipt=await local.call('upload_task_resource',payload);
+    assert.equal(receipt.sha256,createHash('sha256').update(content).digest('hex'));
+    assert.deepEqual((await local.call('list_task_resources',target)).resources,[receipt]);
     await local.call('list_recycled_tasks',other,true);
     await local.call('delete_task',confirmed);
     assert.equal((await local.call('list_recycled_tasks',scope)).tasks[0].id,target.taskId);
