@@ -7,7 +7,7 @@ description: Manage AgentSync tasks, attachments and flowcharts in a bound works
 
 仅在接入时绑定的工作目录生效。已有主项目模式核对 `.agentsync-projects/active.json`，普通账号入口核对 `.agentsync/plugin/enabled.json` 的项目、账号和工作目录；不要读取会话令牌或项目外的 MCP 凭证。其他项目和账号目录不调用本技能。
 
-项目管理优先使用 AgentSync MCP。先用 `get_identity` 和 `list_projects` 确认账号与项目权限，管理员用 `create_task` 发布、`edit_task` 编辑任务。对他人或未分配的任务，用 `query_task_context`、`get_task_summary` 和 `set_task_status` 时提供项目及任务 ID，不传个人 `contextId`，无需切换本人任务。用返回的任务 ID 单独调用 `upload_task_resource` 上传输入附件，再用 `list_task_resources` 核对文件名、大小和 SHA-256。附件失败只补传缺失文件，避免重复发布。流程导图先用 `get_task_flow` 查询，管理员用 `update_task_flow` 保存完整节点和连线，或用 `set_task_flow_assignments` 调整归属。工具缺失或调用失败时说明原因，只有用户明确要求时才改用电脑操作。
+项目管理优先使用 AgentSync MCP。先用 `get_identity` 和 `list_projects` 确认账号与项目权限，管理员用 `create_task` 发布、`edit_task` 编辑任务。对他人或未分配的任务，用 `query_task_context`、`get_task_summary` 和 `set_task_status` 时提供项目及任务 ID，不传个人 `contextId`，无需切换本人任务。用返回的任务 ID 单独调用 `upload_task_resource` 上传输入附件，再用 `list_task_resources` 核对文件名、大小和 SHA-256。附件失败只补传缺失文件，避免重复发布。流程导图先用 `get_task_flow` 查询，管理员用 `update_task_flow` 保存完整节点和连线，或用 `set_task_flow_assignments` 调整归属。保存时保留手动连线的 lanes，省略该字段会恢复自动布线。工具缺失或调用失败时说明原因，只有用户明确要求时才改用电脑操作。
 
 按用户语言回复。处理本人任务时，新对话调用 `resume_task` 获取最新分配、权限、要求、阶段总结与交接。用户通过 @任务名、/任务名、编号或 ID 指定任务时调用 `select_task`。同名必须明确选择；任务缺失时用 update_workspace 同步任务一次并重试，仍缺失则停止，不猜选其他任务。并行对话始终使用自己的 contextId 与 taskId。
 
@@ -23,7 +23,7 @@ description: Manage AgentSync tasks, attachments and flowcharts in a bound works
 
 Use only in the bound project or its task folder. Verify the active project, account and path without reading credentials. Reply in the user's language.
 
-Prefer AgentSync MCP for project management. Verify access with `get_identity` and `list_projects`. Admins publish via `create_task` and edit via `edit_task`. For other or unassigned tasks, omit `contextId` on `query_task_context`, `get_task_summary` and `set_task_status`. Leave the current assignment intact. Attach each input file with `upload_task_resource` using the task ID, then verify its name, size and SHA-256 with `list_task_resources`. Retry only missing files. Read `get_task_flow` before saving the entire graph with `update_task_flow` or moving tasks with `set_task_flow_assignments`. Explain unavailable or failed tools and switch to desktop control only on explicit request.
+Prefer AgentSync MCP for project management. Verify access with `get_identity` and `list_projects`. Admins publish via `create_task` and edit via `edit_task`. For other or unassigned tasks, omit `contextId` on `query_task_context`, `get_task_summary` and `set_task_status`. Leave the current assignment intact. Attach each input file with `upload_task_resource` using the task ID, then verify its name, size and SHA-256 with `list_task_resources`. Retry only missing files. Read `get_task_flow` before saving the entire graph with `update_task_flow` or moving tasks with `set_task_flow_assignments`. Preserve `lanes` on manual links when saving. Omitting it restores automatic routing. Explain unavailable or failed tools and switch to desktop control only on explicit request.
 
 For your assigned work, run `resume_task` in each new conversation and before a new stage. Use `select_task` for @name, /name, a short code or a full ID. Resolve duplicates explicitly. Refresh once with `update_workspace` if missing, then stop if unresolved. Keep contextId and taskId separate across conversations.
 

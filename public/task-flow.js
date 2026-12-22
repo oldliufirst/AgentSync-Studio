@@ -1,6 +1,7 @@
 // The initial path uses the original IDs so existing task assignments remain valid.
 const taskFlowView=(()=>{
  const WIDTH=224, GAP=72, TOP=64, MIN_OPEN_HEIGHT=224;
+ const START_GAP=9, END_GAP=11, PORT_STUB=22;
  const sides={right:[1,0],bottom:[0,1],left:[-1,0],top:[0,-1]};
  const opposite={top:'bottom',bottom:'top',left:'right',right:'left'};
  const sideNames={top:uiText('上方'),bottom:uiText('下方'),left:uiText('左侧'),right:uiText('右侧')};
@@ -9,6 +10,13 @@ const taskFlowView=(()=>{
  const folds=new Map(),cameras=new Map(),histories=new Map();
  const cameraKey=p=>data.user.id+':'+p.id;
  let saving=false,interaction=null,clipboard=null,pendingPaste=null;
+
+ const motionKey=()=>'studio-flow-motion:'+data.user.id;
+ function motionEnabled(){
+  let choice;
+  try{choice=localStorage.getItem(motionKey());}catch{}
+  return choice!=null?choice==='on':!globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+ }
 
  // Folding is a local view preference, never a shared edit to the project graph.
  function foldKey(p){return 'studio-flow-folds:'+data.user.id+':'+p.id;}
@@ -100,6 +108,7 @@ const taskFlowView=(()=>{
  }
  function render(p){
   const g=graph(p),groups=new Map(g.nodes.map(n=>[n.id,[]]));
+  const motion=motionEnabled();
   const allFolded=g.nodes.every(n=>foldedNodes(p).has(n.id));
   const completedNodes=new Set(g.nodes.filter(n=>n.completed).map(n=>n.id));
   const activeNodes=new Set();
@@ -112,8 +121,9 @@ const taskFlowView=(()=>{
     ${p.admin?`<button type="button" class="btn sm" data-action="flow-undo" title="Ctrl+Z" aria-keyshortcuts="Control+Z" ${historyFor(p).steps.length?'':'disabled'}>↶ ${uiText('撤销')}</button>`:''}
     ${p.admin&&g.nodes.length?`<button type="button" class="btn sm gf-complete" data-action="flow-complete-selected" disabled>${icon('check')}<span>${uiText('标记完成')}</span></button>`:''}
     ${g.nodes.length?btn(allFolded?uiText('全部展开'):uiText('全部收起'),'flow-toggle-all',allFolded?'expand':'collapse','sm'):''}
+    <button type="button" class="btn sm gf-motion" data-action="flow-motion" aria-pressed="${motion}">${uiText('流向动画')}</button>
     <span>${uiText('未关联节点的任务')} · ${p.tasks.filter(t=>!groups.has(t.flowNode)).length}</span>
-    <span class="gf-help" aria-live="polite">${uiText('左键框选 · 右键平移 · Ctrl 点击多选')}</span>
+    <span class="gf-help" aria-live="polite">${p.admin?uiText('拖动线段调整位置')+' · ':''}${uiText('左键框选 · 右键平移 · Ctrl 点击多选')}</span>
     <div class="gf-tools">
      ${btn('−','flow-zoom','out','sm quiet')}${btn('100%','flow-zoom','reset','sm quiet gf-percent')}${btn('＋','flow-zoom','in','sm quiet')}
      ${btn(uiText('适应画布'),'flow-zoom','fit','sm quiet')}
@@ -122,13 +132,16 @@ const taskFlowView=(()=>{
    <div class="gf-map" tabindex="-1" data-project="${esc(p.id)}">
     <div class="gf-bounds"><div class="gf-canvas">
      <svg class="gf-lines" xmlns="http://www.w3.org/2000/svg">
-      <defs><marker id="gf-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L8,4 L0,8 Z" fill="#4868da"/></marker></defs>
+      <defs><marker id="gf-arrow" markerWidth="11" markerHeight="10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L11,5 L0,10 L2,5 Z" fill="#3456cf"/></marker></defs>
       ${g.edges.map(({from,to},i)=>{
-       const active=activeNodes.has(to)&&!(completedNodes.has(from)&&completedNodes.has(to));
+       const finished=completedNodes.has(from)&&completedNodes.has(to);
+       const active=!finished&&activeNodes.has(to);
        return `<g class="gf-edge" data-from="${esc(from)}" data-to="${esc(to)}"${active?' data-active':''} ${p.admin?`data-action="flow-line" data-id="${i}"`:''}>
-        <title>${esc(label(g,from))} → ${esc(label(g,to))}${active?' · '+states.active:''}</title>
-        <path class="gf-hit"/><path class="gf-line" marker-end="url(#gf-arrow)"/>
-        ${active?'<path class="gf-stream"/><path class="gf-stream gf-stream-tip"/>':''}</g>`;
+        <title>${esc(label(g,from))} → ${esc(label(g,to))}${active?' · '+states.active:''}${p.admin?' · '+uiText('拖动线段调整位置，点击编辑连线'):''}</title>
+        <path class="gf-line"/>
+        ${finished?'':'<path class="gf-pulse"/>'}
+        ${active?'<path class="gf-stream"/>':''}
+        <path class="gf-hit" marker-end="url(#gf-arrow)"/></g>`;
       }).join('')}
       <path class="gf-preview" />
      </svg>
@@ -252,7 +265,7 @@ const taskFlowView=(()=>{
   const origin=positionFor(g,{width,height});
   const ids=new Map(nodes.map(n=>[n.id,newNodeId()]));
   const copies=nodes.map(n=>({...n,id:ids.get(n.id),x:origin.x+n.x-left,y:origin.y+n.y-top}));
-  const links=edges.map(e=>({...e,from:ids.get(e.from),to:ids.get(e.to)}));
+  const links=edges.map(e=>({...translateEdge(e,origin.x-left,origin.y-top),from:ids.get(e.from),to:ids.get(e.to)}));
   const first=copies.reduce((a,b)=>a.x+a.y<=b.x+b.y?a:b);
   const collapsed=folded.map(id=>ids.get(id)),local=foldedNodes(p);
   for(const id of collapsed)local.add(id);
@@ -342,8 +355,12 @@ const taskFlowView=(()=>{
   const caption=esc(label(g,edge.from))+' → '+esc(label(g,edge.to));
   if(remove)return editor(uiText('移除连线'),uiText('保留两侧节点和已指定的任务。'),`<div class="notice">${caption}</div>`,
     uiText('移除连线'),form=>editGraph(p,body=>body.edges.splice(index,1),form),true);
-  editor(uiText('调整方向'),caption,sideFields(edge)+btn(uiText('移除连线'),'flow-cut',index,'danger sm'),uiText('保存'),
-   form=>connect(p,edge.from,edge.to,form.elements.fromSide.value,form.elements.toSide.value,form));
+  const reset=edge.lanes?`<label class="checkbox"><input type="checkbox" name="resetRoute">${uiText('恢复自动布线')}</label>`:'';
+  editor(uiText('调整方向'),caption,sideFields(edge)+reset+btn(uiText('移除连线'),'flow-cut',index,'danger sm'),uiText('保存'),form=>{
+   const {fromSide,toSide,resetRoute}=form.elements;
+   if(!resetRoute?.checked&&fromSide.value===(edge.fromSide||'')&&toSide.value===(edge.toSide||''))return $('#modal').close();
+   return connect(p,edge.from,edge.to,fromSide.value,toSide.value,form);
+  });
  }
  function showMenu(p,node){
   const g=graph(p),map=$('.gf-map');
@@ -394,6 +411,12 @@ const taskFlowView=(()=>{
   if(saving||interaction)return;
   const p=project(),node=graph(p).nodes.find(n=>n.id===id);
   $('.gf-popup:popover-open')?.hidePopover();
+  if(name==='flow-motion'){
+   const button=$('.gf-motion'),enabled=button.getAttribute('aria-pressed')!=='true';
+   button.setAttribute('aria-pressed',String(enabled));
+   try{localStorage.setItem(motionKey(),enabled?'on':'off');}catch{}
+   return;
+  }
   if(name==='flow-zoom'||name==='flow-undo'){
    $('.gf-map')?.focus({preventScroll:true});
    return name==='flow-zoom'?zoom(p,id):undoLast(p);
@@ -433,15 +456,18 @@ const taskFlowView=(()=>{
   const [dx,dy]=sides[side];
   return [n.x+WIDTH/2+dx*(WIDTH/2+distance),n.y+(dy>0?n.height:dy<0?0:30)+dy*distance];
  }
- function roundedPath(points){
-  // Trim straight segments and round only the actual elbows.
+ function simplify(points){
+  // Drawing and hit testing must use the same elbows, including on a straight link.
   const path=[];
   for(const point of points){
    const a=path.at(-2),b=path.at(-1);
    if(b&&b[0]===point[0]&&b[1]===point[1])continue;
    if(a&&[0,1].some(i=>a[i]===b[i]&&b[i]===point[i]))path.pop();
-   path.push(point);
+   if(!a||a[0]!==point[0]||a[1]!==point[1])path.push(point);
   }
+  return path;
+ }
+ function roundedPath(path){
   let d='M'+path[0];
   for(let i=1;i<path.length-1;i++){
    const [x,y]=path[i],a=path[i-1],b=path[i+1];
@@ -451,10 +477,8 @@ const taskFlowView=(()=>{
   }
   return d+' L'+path.at(-1);
  }
- function route(a,b,edge,boxes){
-  const side=autoSide(a,b),start=edge.fromSide||side,end=edge.toSide||opposite[side];
-  const entry=anchor(a,start,9),exit=anchor(b,end,11);
-  const s=anchor(a,start,22),t=anchor(b,end,22);
+ function autoRoute(a,b,start,end,boxes){
+  const s=anchor(a,start,PORT_STUB),t=anchor(b,end,PORT_STUB);
   const [x,y]=s,[u,v]=t;
   const across=row=>[s,[x,row],[u,row],t],along=col=>[s,[col,y],[col,v],t];
   const horizontal=sides[start][0]!==0;
@@ -479,7 +503,83 @@ const taskFlowView=(()=>{
    const length=path=>path.reduce((sum,[px,py],i)=>i?sum+Math.abs(px-path[i-1][0])+Math.abs(py-path[i-1][1]):0,0);
    best=detours.sort((a,b)=>length(a)-length(b)).find(r=>!blocked(r));
   }
-  return roundedPath([entry,...(best||routes[0]),exit]);
+  return best||routes[0];
+ }
+ // A horizontal port leads to a vertical segment fixed at x, then a horizontal
+ // segment fixed at y, and so on. Only the two outer legs follow the cards.
+ const portAxis=side=>sides[side][0]?0:1;
+ function translateEdge(edge,dx,dy){
+  if(!edge.lanes)return edge;
+  const first=portAxis(edge.fromSide),offset=[dx,dy];
+  return {...edge,lanes:edge.lanes.map((value,i)=>value+offset[(first+i)%2])};
+ }
+ function portClearance(entry,exit,fromSide,toSide){
+  const axis=portAxis(fromSide),gap=(exit[axis]-entry[axis])*sides[fromSide][axis];
+  return opposite[fromSide]===toSide&&gap>0?Math.max(1,Math.min(8,Math.floor(gap/3))):8;
+ }
+ function clearPorts(entry,exit,{fromSide,toSide,lanes}){
+  // Leave room for the arrow even when a card grows into a saved bend.
+  const values=lanes.slice(),margin=portClearance(entry,exit,fromSide,toSide);
+  function limit(index,port,side){
+   const axis=portAxis(side),sign=sides[side][axis];
+   if(sign*(values[index]-port[axis])<margin)values[index]=port[axis]+margin*sign;
+  }
+  limit(0,entry,fromSide);
+  limit(values.length-1,exit,toSide);
+  return values;
+ }
+ function manualRoute(entry,exit,edge){
+  const lanes=clearPorts(entry,exit,edge);
+  let axis=portAxis(edge.fromSide),point=entry;
+  const bends=[];
+  for(let i=0;i<=lanes.length;i++){
+   point=point.slice();
+   point[axis]=i===lanes.length?exit[axis]:lanes[i];
+   bends.push(point);
+   axis=1-axis;
+  }
+  return bends;
+ }
+ function route(a,b,edge,boxes){
+  const side=autoSide(a,b),fromSide=edge.fromSide||side,toSide=edge.toSide||opposite[side];
+  const entry=anchor(a,fromSide,START_GAP),exit=anchor(b,toSide,END_GAP);
+  const bends=edge.lanes?manualRoute(entry,exit,edge):autoRoute(a,b,fromSide,toSide,boxes);
+  return {fromSide,toSide,points:simplify([entry,...bends,exit])};
+ }
+ function segmentAt({points},pos){
+  let best=Infinity,hit;
+  for(let i=0;i<points.length-1;i++){
+   const a=points[i],b=points[i+1];
+   const dx=Math.max(0,Math.min(a[0],b[0])-pos.x,pos.x-Math.max(a[0],b[0]));
+   const dy=Math.max(0,Math.min(a[1],b[1])-pos.y,pos.y-Math.max(a[1],b[1]));
+   const distance=dx*dx+dy*dy;
+   if(distance<best){
+    best=distance;
+    hit={index:i,axis:a[0]===b[0]?0:1};
+   }
+  }
+  return hit;
+ }
+ function shiftSegment({points,fromSide,toSide},{index,axis},delta){
+  const first=portAxis(fromSide),last=points.length-2;
+  const value=Math.round(points[index][axis]+delta);
+  const lanes=points.slice(1,-2).map((pt,i)=>Math.round(pt[(first+i)%2]));
+  // Dragging a port leg needs a new elbow pair. A straight link has two ports.
+  const margin=portClearance(points[0],points.at(-1),fromSide,toSide);
+  function stub(port,next,side,length){
+   const axis=portAxis(side),span=Math.round(Math.abs(port[axis]-next[axis]));
+   // A short leg often ends exactly at the usual 22px stub. Split it before
+   // that bend, or extend a minimum-length leg to avoid a zero-length offset.
+   const distance=span<=margin?span+12:Math.max(margin,Math.min(length,Math.floor(span/(last?2:3))));
+   return port[axis]+sides[side][axis]*distance;
+  }
+  const start=stub(points[0],points[1],fromSide,PORT_STUB-START_GAP);
+  const end=stub(points.at(-1),points.at(-2),toSide,PORT_STUB-END_GAP);
+  if(last===0)lanes.push(start,value,end);
+  else if(index===0)lanes.unshift(start,value);
+  else if(index===last)lanes.push(value,end);
+  else lanes[index-1]=value;
+  return {fromSide,toSide,lanes:clearPorts(points[0],points.at(-1),{fromSide,toSide,lanes})};
  }
  // Camera offsets live in screen pixels. No scroll range or graph extent limits panning.
  function setView(p,scale,left,top){
@@ -527,11 +627,16 @@ const taskFlowView=(()=>{
    n.element.style.left=n.x+'px';
    n.element.style.top=n.y+'px';
   }
-  function paint(moved){
-   for(const {from,to,paths,edge} of edges){
+  function paintEdge(link,edge){
+   link.route=route(link.from,link.to,edge,placed);
+   const d=roundedPath(link.route.points);
+   for(const path of link.paths)path.setAttribute('d',d);
+  }
+  function paint(moved,dx,dy){
+   for(const link of edges){
+    const {from,to,edge}=link;
     if(moved&&!moved.has(from)&&!moved.has(to))continue;
-    const d=route(from,to,edge,placed);
-    for(const path of paths)path.setAttribute('d',d);
+    paintEdge(link,moved?.has(from)&&moved.has(to)?translateEdge(edge,dx,dy):edge);
    }
   }
   for(const n of nodes.values())position(n);
@@ -545,17 +650,22 @@ const taskFlowView=(()=>{
   });
   for(const panel of panels)if(panel&&panel.room<280)panel.rows.style.maxHeight=Math.max(52,panel.room)+'px';
   for(const n of placed)n.height=n.element.offsetHeight;
-  const x=placed.length?Math.min(...placed.map(n=>n.x))-48:0;
-  const y=placed.length?Math.min(...placed.map(n=>n.y))-TOP:0;
-  const width=Math.max(1,...placed.map(n=>n.x-x+WIDTH+48));
-  const height=Math.max(1,...placed.map(n=>n.y-y+n.height+TOP));
+  paint();
+  let x=placed.length?Math.min(...placed.map(n=>n.x))-48:0;
+  let y=placed.length?Math.min(...placed.map(n=>n.y))-TOP:0;
+  let right=Math.max(x+1,...placed.map(n=>n.x+WIDTH+48));
+  let bottom=Math.max(y+1,...placed.map(n=>n.y+n.height+TOP));
+  for(const link of edges)for(const [px,py] of link.route.points){
+   x=Math.min(x,px-48);y=Math.min(y,py-TOP);
+   right=Math.max(right,px+48);bottom=Math.max(bottom,py+TOP);
+  }
+  const width=right-x,height=bottom-y;
   const fitWidth=map.clientWidth/width;
   const scale=fitWidth>=.75?Math.min(1,fitWidth):1;
   const camera=cameras.get(cameraKey(p))||{scale,left:x*scale,top:y*scale};
   camera.extent={x,y,width,height};
   cameras.set(cameraKey(p),camera);
   setView(p,camera.scale,camera.left,camera.top);
-  paint();
   map.addEventListener('wheel',e=>{
    if(!e.deltaY||e.target.closest('.gf-popup'))return;
    const rows=e.target.closest('.gf-rows');
@@ -631,7 +741,12 @@ const taskFlowView=(()=>{
     node.y=y+dy;
     position(node);
    }
-   paint(selected);
+   drag.dx=dx;drag.dy=dy;
+   paint(selected,dx,dy);
+  }
+  function edgeAt(e){
+   const el=p.admin&&e.target.closest('.gf-edge');
+   return el?edges[Number(el.dataset.id)]:null;
   }
   map.oncontextmenu=e=>{
    if(!e.target.closest('.gf-popup'))e.preventDefault();
@@ -642,7 +757,7 @@ const taskFlowView=(()=>{
    if(!right&&e.button!==0)return;
    const card=e.target.closest('.gf-node'),port=e.target.closest('.gf-port');
    const previous=selected,additive=e.ctrlKey||e.metaKey;
-   let kind,node;
+   let kind,node,link,segment;
    // Right drag always pans, even when it starts on a node, port or task.
    if(right){
     kind='pan';
@@ -660,6 +775,10 @@ const taskFlowView=(()=>{
     if(port||!selected.has(node))select(new Set([node]));
     if(!p.admin||!e.target.closest('.gf-head,.gf-port'))return;
     kind=port?'link':'move';
+   }else if((link=edgeAt(e))){
+    segment=segmentAt(link.route,point(e));
+    if(!segment)return;
+    kind='segment';
    }else{
     if(e.target===map||e.target.closest('.gf-edge'))return;
     kind=e.pointerType==='touch'?'pan':'marquee';
@@ -675,14 +794,22 @@ const taskFlowView=(()=>{
    }else if(kind==='move'){
     interaction.origins=Array.from(selected,node=>({node,x:node.x,y:node.y}));
     for(const n of selected)n.element.classList.add('gf-moving');
+   }else if(kind==='segment'){
+    Object.assign(interaction,{link,segment,original:link.route});
+    link.el.classList.add('gf-adjusting');
    }
    map.focus({preventScroll:true});
    map.setPointerCapture(e.pointerId);
-   map.classList.add(kind==='marquee'?'gf-selecting':'gf-dragging');
+   map.classList.add(segment?(segment.axis?'gf-resize-y':'gf-resize-x'):kind==='marquee'?'gf-selecting':'gf-dragging');
   };
   map.onpointermove=e=>{
    const drag=interaction;
-   if(!drag||drag.pointer!==e.pointerId)return;
+   if(!drag){
+    const link=edgeAt(e);
+    if(link)e.target.style.cursor=segmentAt(link.route,point(e))?.axis?'ns-resize':'ew-resize';
+    return;
+   }
+   if(drag.pointer!==e.pointerId)return;
    const dx=e.clientX-drag.clientX,dy=e.clientY-drag.clientY;
    if(!drag.moved&&Math.hypot(dx,dy)<4)return;
    drag.moved=true;
@@ -693,15 +820,21 @@ const taskFlowView=(()=>{
     updateMarquee(drag,pos);
    }else if(drag.kind==='move'){
     moveNodes(drag,Math.round(pos.x-drag.start.x),Math.round(pos.y-drag.start.y));
+   }else if(drag.kind==='segment'){
+    const {link,segment,original}=drag;
+    const delta=Math.round(segment.axis?pos.y-drag.start.y:pos.x-drag.start.x);
+    drag.adjusted=delta&&data.flowEdgeRouting?shiftSegment(original,segment,delta):null;
+    paintEdge(link,drag.adjusted||link.edge);
    }else{
     clearTarget();
     const {card,port}=targetAt(e);
     if(card&&card!==n.element){
      card.classList.add('gf-target');
      port?.classList.add('gf-snap');
-     preview.setAttribute('d',route(n,nodes.get(card.dataset.stage),{fromSide:drag.side,toSide:port?.dataset.side},placed));
+     const path=route(n,nodes.get(card.dataset.stage),{fromSide:drag.side,toSide:port?.dataset.side},placed);
+     preview.setAttribute('d',roundedPath(path.points));
     }else{
-     preview.setAttribute('d','M'+anchor(n,drag.side,9)+' Q'+anchor(n,drag.side,60)+' '+[pos.x,pos.y]);
+     preview.setAttribute('d','M'+anchor(n,drag.side,START_GAP)+' Q'+anchor(n,drag.side,60)+' '+[pos.x,pos.y]);
     }
    }
   };
@@ -710,14 +843,16 @@ const taskFlowView=(()=>{
    if(!drag||drag.pointer!==e.pointerId)return;
    interaction=null;
    cancelAnimationFrame(drag.frame);
-   map.classList.remove('gf-dragging','gf-selecting');
+   map.classList.remove('gf-dragging','gf-selecting','gf-resize-x','gf-resize-y');
    clearTarget();
    preview.removeAttribute('d');
    drag.box?.remove();
    if(drag.kind==='move')for(const n of selected)n.element.classList.remove('gf-moving');
+   if(drag.kind==='segment')drag.link.el.classList.remove('gf-adjusting');
    if(cancel){
     setView(p,camera.scale,drag.left,drag.top);
     if(drag.kind==='move')moveNodes(drag,0,0);
+    if(drag.kind==='segment')paintEdge(drag.link,drag.link.edge);
     select(drag.previous);
     return;
    }
@@ -726,6 +861,17 @@ const taskFlowView=(()=>{
     return;
    }
    const n=drag.node;
+   if(drag.kind==='segment'){
+    const {link,adjusted}=drag,index=Number(link.el.dataset.id);
+    if(!drag.moved)return lineEditor(p,index);
+    if(!data.flowEdgeRouting)throw Error(uiText('请先更新团队后台以保存线段位置'));
+    if(!adjusted||roundedPath(link.route.points)===roundedPath(drag.original.points))return;
+    if(adjusted.lanes.length>32){
+     paintEdge(link,link.edge);
+     throw Error(uiText('折点过多，请先恢复自动布线'));
+    }
+    return editGraph(p,body=>Object.assign(body.edges[index],adjusted));
+   }
    if(drag.kind==='move'){
     if(!drag.moved){select(new Set([n]));return;}
     if(drag.origins.every(({node,x,y})=>node.x===x&&node.y===y))return;
@@ -734,6 +880,8 @@ const taskFlowView=(()=>{
       const current=nodes.get(target.id);
       if(selected.has(current))Object.assign(target,{x:current.x,y:current.y});
      }
+     body.edges=body.edges.map(edge=>selected.has(nodes.get(edge.from))&&selected.has(nodes.get(edge.to))?
+      translateEdge(edge,drag.dx,drag.dy):edge);
     });
    }
    if(!drag.moved)return chooseTarget(p,n,drag.side);

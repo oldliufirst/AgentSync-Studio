@@ -71,6 +71,8 @@ function flowNames(graph){
   names.set(null,'未指定');
   return names;
 }
+const flowCoordinate=n=>Number.isInteger(n)&&Math.abs(n)<=10_000_000;
+const horizontalPort=side=>side==='left'||side==='right';
 function validateFlowGraph(input,version,previousNodes=[]){
   if(!Array.isArray(input.nodes)||input.nodes.length>300||!Array.isArray(input.edges)||input.edges.length>1500)fail('流程图需提供节点和连线列表，最多 300 个节点和 1500 条连线');
   const ids=new Set(),links=new Set();
@@ -78,7 +80,7 @@ function validateFlowGraph(input,version,previousNodes=[]){
   const nodes=input.nodes.map(item=>{
     const {id,x,y}=item??{};
     if(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,64}$/.test(id)||ids.has(id))fail('流程节点编号无效或重复');
-    if(![x,y].every(n=>Number.isInteger(n)&&Math.abs(n)<=10_000_000))fail('节点坐标必须是 -10,000,000 到 10,000,000 之间的整数');
+    if(![x,y].every(flowCoordinate))fail('节点坐标必须是 -10,000,000 到 10,000,000 之间的整数');
     const name=required(item.name,'流程节点名称',64);
     if(/[\x00-\x1f\x7f]/.test(name))fail('流程节点名称不能包含控制字符');
     // Older clients omit completion when they move or rename a node.
@@ -98,6 +100,15 @@ function validateFlowGraph(input,version,previousNodes=[]){
       if(!Object.hasOwn(item,field))continue;
       if(!['top','bottom','left','right'].includes(item[field]))fail('连线端点方向无效');
       edge[field]=item[field];
+    }
+    if(Object.hasOwn(item,'lanes')){
+      const {lanes}=item;
+      if(!edge.fromSide||!edge.toSide)fail('手动布线需指定出线和进线位置');
+      if(!Array.isArray(lanes)||!lanes.length||lanes.length>32||!lanes.every(flowCoordinate))fail('手动布线需提供 1 到 32 个有效的整数坐标');
+      // Each fixed segment turns 90 degrees from the preceding one, starting at the source port.
+      const sameAxis=horizontalPort(edge.fromSide)===horizontalPort(edge.toSide);
+      if(lanes.length%2!==(sameAxis?1:0))fail('线段数量与连线端点方向不匹配');
+      edge.lanes=lanes;
     }
     return edge;
   });
@@ -696,7 +707,7 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         const joined=url.searchParams.get('scope')==='joined';
         const revision=stateRevision+'-'+user.id+'-'+Number(joined);
         if(url.searchParams.get('since')===revision){json(res,200,{unchanged:true});return;}
-        json(res,200,{...publicState(user,joined),revision,flowAssignmentUndo:true,flowNodeCompletion:true});return;
+        json(res,200,{...publicState(user,joined),revision,flowAssignmentUndo:true,flowNodeCompletion:true,flowEdgeRouting:true});return;
       }
       if(req.method==='POST'&&route[1]==='projects'&&route.length===2) {
         if(!user.globalAdmin)fail('只有平台管理员可以创建项目',403);

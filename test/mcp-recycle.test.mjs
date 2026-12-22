@@ -236,6 +236,39 @@ test('edge sides are independently optional and cannot create duplicate connecti
   assert.deepEqual((await readProject(scope)).taskFlow,graph);
 });
 
+test('manual routes round-trip through MCP and the web API until reset to automatic routing',async()=>{
+  const scope=await project('LANES');
+  const update=(await admin.tools()).find(tool=>tool.name==='update_task_flow');
+  const {lanes}=update.inputSchema.properties.edges.items.properties;
+  assert.deepEqual([lanes.type,lanes.minItems,lanes.maxItems],['array',1,32]);
+  assert.deepEqual(lanes.items,{type:'integer',minimum:-10_000_000,maximum:10_000_000});
+  const nodes=['a','b','c'].map((id,i)=>({id,name:id,x:i*300,y:i*80}));
+  const horizontal={from:'a',to:'b',fromSide:'right',toSide:'left'};
+  const vertical={from:'b',to:'c',fromSide:'bottom',toSide:'top'};
+  const mixed={from:'c',to:'a',fromSide:'top',toSide:'right'};
+  const edges=[{...horizontal,lanes:[270]},{...vertical,lanes:[340,-10,40]},{...mixed,lanes:[-10_000_000,10_000_000]}];
+  const read=()=>admin.call('get_task_flow',scope);
+  const save=(edges,error=false)=>admin.call('update_task_flow',{...scope,expectedVersion:1,nodes,edges},error);
+  await patchFlow(scope,{expectedVersion:0,nodes,edges});
+  const state=await (await fetch(origin+'/api/state',{headers:{cookie:admin.cookie}})).json();
+  assert.equal(state.flowEdgeRouting,true);
+  assert.deepEqual((await read()).edges,edges);
+  for(const invalid of [
+    {fromSide:undefined},{toSide:undefined},{lanes:null},{lanes:[]},{lanes:'1'},{lanes:Array(33).fill(1)},
+    {lanes:[1.5]},{lanes:['2']},{lanes:[null]},{lanes:[10_000_001]},{lanes:[-10_000_001]},
+    {lanes:[1,2]},{fromSide:'bottom',lanes:[1]}
+  ])await patchFlow(scope,{expectedVersion:1,nodes,edges:[{...edges[0],...invalid}]},400);
+  await save([{...mixed,lanes:[1]}],true);
+  await save([{...horizontal,lanes:[1.5]}],true);
+  assert.deepEqual((await readProject(scope)).taskFlow,{version:1,nodes,edges});
+  const edited=[{...horizontal,lanes:[250,-100,280]},vertical,{...mixed,lanes:Array(32).fill(0)}];
+  await save(edited);
+  assert.deepEqual((await readProject(scope)).taskFlow,{version:2,nodes,edges:edited});
+  await patchFlow(scope,{expectedVersion:1,nodes,edges},409);
+  await patchFlow(scope,{expectedVersion:2,nodes,edges:[horizontal,vertical,mixed]});
+  assert.deepEqual((await read()).edges,[horizontal,vertical,mixed]);
+});
+
 test('invalid graphs and unauthorized edits never change the flow',async()=>{
   const scope=await project('VALID');
   const entry={id:'a',name:'Start',x:0,y:0},exit={...entry,id:'b',name:'End'};

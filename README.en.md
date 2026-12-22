@@ -6,14 +6,13 @@
 
 [Quick start](#quick-start) · [Team upgrades](#team-upgrades) · [Using and troubleshooting MCP](#using-and-troubleshooting-mcp) · [MIT license](LICENSE)
 
-## [v0.0.10 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.10)
+## [v0.0.11 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.11)
 
-[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/AgentSyncSetup-0.0.10-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/AgentSync-Backend-0.0.10.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/SHA256SUMS.txt)
+[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/AgentSyncSetup-0.0.11-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/AgentSync-Backend-0.0.11.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/SHA256SUMS.txt)
 
-- **Five new MCP tools** let agents read and edit flowcharts, link tasks in batches, and upload and verify task inputs.
-- **Administrators** can inspect unassigned tasks or another member’s tasks and update their status while keeping their own task active.
-- **P4 cross-stream receipts** now support explicitly approved `import+` directory mappings. See the [configuration example](#p4-cross-stream-receipts).
-- **Startup defaults have changed.** Both `npm start` and `Start Backend.cmd` enable team mode. Run `node server.mjs` for local access only.
+- **Animate flow** shows the direction of each link and highlights links leading to active tasks. Turn animation on or off in the toolbar.
+- **Manual routing** lets admins drag segments, save their positions, undo changes and restore automatic routing. Internal links move with a group when you move or copy it. [See the flowchart guide](#edit-the-flowchart)
+- **MCP** tools `get_task_flow` and `update_task_flow` can read and write manual segment coordinates in `lanes`. Upgrade the server first, then update the desktop app and reload MCP.
 
 ## Quick start
 
@@ -24,7 +23,7 @@ The same installer and backend support English and Simplified Chinese. For an ex
 Install **Node.js 24 or later** on the server. Download the installer, backend ZIP and checksums above. Run these commands in the download folder and compare the hash for each filename. Extract the ZIP into a writable directory. You can skip `npm install`.
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.10.zip','AgentSyncSetup-0.0.10-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.11.zip','AgentSyncSetup-0.0.11-win-x64.exe'
 Get-Content -LiteralPath 'SHA256SUMS.txt'
 ~~~
 
@@ -82,7 +81,9 @@ Project administrators can edit nodes and links under **Flow & tasks → Flowcha
 
 Left-drag on empty space to select nodes, right-drag to pan, and scroll to zoom. Ctrl+C and Ctrl+V copy the selection and its internal links. Tasks stay on the original nodes. Press Delete and confirm to remove selected nodes and their links while keeping the tasks. Use Ctrl+Z to undo the last edit.
 
-**Mark complete** turns a node green without changing task status. When the destination has an active task, its incoming links animate in the direction of the arrows. Links between two completed nodes stay still.
+Admins can drag horizontal segments up or down and vertical segments left or right. Dragging a straight link adds bends. Release to save the route with the chart or press Esc to cancel. Click a link, check **Restore automatic routing** and save to clear the manual route. Changing either connection side also resets the route.
+
+**Animate flow** shows motion toward the arrow, with brighter pulses on links leading to active tasks. Links between two completed nodes stay still. **Mark complete** turns a node green without changing task status. If your system requests reduced motion, animation starts off. You can turn it on in the toolbar.
 
 ## Using and troubleshooting MCP
 
@@ -97,7 +98,7 @@ If tools are missing, confirm that the current folder is connected. Check the ba
 1. Admins publish via `create_task` with `title` and `description` in `data`. Keep the returned `id` as `taskId`. Both `create_task` and `edit_task` reject unsupported fields such as `resources`, `resourceIds` and `flowNode`.
 2. Admins and the current assignee can call `upload_task_resource` with `projectId`, `taskId`, filename `name` and exactly one source. Provide UTF-8 `content` or standard `contentBase64`. The updated local MCP also accepts an account-relative `localPath` such as `AIStructure/ai-documents/<source-task-id>/notes.md` with the original filename. The file limit is 2 MiB and the JSON request limit is 3 MiB. Older local connections have a smaller line limit.
 3. Verify names, byte sizes and SHA-256 via `list_task_resources` with `projectId` and `taskId`. Retry only missing files. A matching upload by the same author with the same name and bytes returns `duplicate: true`.
-4. Members can read a project's graph and tasks via `get_task_flow` with `projectId`. Admins call `update_task_flow` with `projectId`, `expectedVersion` from the returned `version`, and the complete `nodes` and `edges` arrays. Nodes support `completed` and links support `fromSide` and `toSide`. Include the IDs of all live tasks detached by node removal in `expectedRemovedTasks`.
+4. Members can read a project's graph and tasks via `get_task_flow` with `projectId`. Admins call `update_task_flow` with `projectId`, `expectedVersion` from the returned `version`, and the complete `nodes` and `edges` arrays. Nodes support `completed` and links support `fromSide` and `toSide`. Preserve the `lanes` coordinate array on manual links. Omitting it restores automatic routing. Include the IDs of all live tasks detached by node removal in `expectedRemovedTasks`.
 5. Admins call `set_task_flow_assignments` with `projectId`, `expectedVersion` and `changes`. For example, `[{"id":"full-task-id","expected":null,"node":"login"}]` links a task with no existing node to Login. Match `expected` to the current `flowNode`. Set `node` to `null` to detach. A conflict rejects the whole batch. Read the graph again before retrying.
 
 ### Manage other members’ tasks and handle edit conflicts
@@ -131,10 +132,10 @@ Clients check the connected server for updates. The administrator decides when t
 ./Update-Server.ps1 -Check
 
 # Install the specified version and restart a running Windows backend if needed
-./Update-Server.ps1 -Version 0.0.10
+./Update-Server.ps1 -Version 0.0.11
 ~~~
 
-Omit `-Version 0.0.10` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
+Omit `-Version 0.0.11` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
 
 A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
 
@@ -142,7 +143,7 @@ On Windows the updater verifies the listener, project path and running version. 
 
 Stop the server manually on other platforms or if its identity cannot be verified, such as older versions started with a relative path and no process record. A stopped server stays stopped. Start it manually in local or LAN mode.
 
-For manual deployment, place `AgentSyncSetup-0.0.10-win-x64.exe` in `artifacts/desktop-0.0.10/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
+For manual deployment, place `AgentSyncSetup-0.0.11-win-x64.exe` in `artifacts/desktop-0.0.11/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
 
 The Windows client protects local MCP credentials with current-user DPAPI. Update clients sharing a credential before its first read migrates it in the private directory. Password changes revoke MCP tokens.
 

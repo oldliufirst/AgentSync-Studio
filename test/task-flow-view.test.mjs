@@ -11,7 +11,7 @@ const page={
   project:()=>project,localStorage:{getItem:key=>saved.get(key),setItem:(key,value)=>saved.set(key,value)}
 };
 const saved=new Map();
-const openView=()=>runInNewContext(script+'\ntaskFlowView',{...page});
+const openView=overrides=>runInNewContext(script+'\ntaskFlowView',{...page,...overrides});
 const flow=openView();
 const project={id:'project',code:'GAME',admin:true,tasks:[
   {id:'task',title:'原有任务',number:1,status:'active',flowNode:'login'}
@@ -27,6 +27,8 @@ test('flow template retains legacy assignments and does not replace a saved empt
   assert.match(initial,/左键框选 · 右键平移 · Ctrl 点击多选/);
   assert.doesNotMatch(initial,/flow-marquee/);
   assert.match(initial,/data-from="login" data-to="lobby"/);
+  assert.equal(initial.match(/class="gf-pulse"/g).length,5);
+  assert.match(initial,/data-action="flow-motion" aria-pressed="true"/);
   const empty=flow.render({...project,taskFlow:{version:1,nodes:[],edges:[]}});
   assert.doesNotMatch(empty,/data-stage=|data-from=/);
   assert.match(empty,/flow-new/);
@@ -44,7 +46,20 @@ test('flow renders saved branches and escapes names without exposing editing to 
   assert.match(view,/data-action="detail" data-id="task"/);
 });
 
-test('only incoming connections to nodes with active tasks flow, including folded branches',()=>{
+test('viewers can override reduced motion locally without changing the graph',()=>{
+  const button={getAttribute:key=>button[key],setAttribute:(key,value)=>button[key]=value,'aria-pressed':'false'};
+  const options={data:{user:{id:'motion-viewer'}},matchMedia:()=>({matches:true}),$:s=>s==='.gf-motion'?button:null,
+    project:()=>({...project,admin:false})};
+  const view=openView(options);
+  assert.match(view.render(options.project()),/data-action="flow-motion" aria-pressed="false"/);
+  view.action('flow-motion');
+  assert.equal(button['aria-pressed'],'true');
+  assert.match(openView(options).render(options.project()),/data-action="flow-motion" aria-pressed="true"/);
+  view.action('flow-motion');
+  assert.equal(button['aria-pressed'],'false');
+});
+
+test('unfinished links flow, with active highlights only on incoming branches, even when folded',()=>{
   const view=openView();
   const nodes=['login','lobby','match','battle'].map(id=>({id,name:id}));
   const edges=[{from:'login',to:'match'},{from:'lobby',to:'match',fromSide:'bottom',toSide:'top'},
@@ -57,6 +72,7 @@ test('only incoming connections to nodes with active tasks flow, including folde
   view.action('flow-toggle','match');
   const folded=view.render({...p,admin:false});
   assert.deepEqual(activeLinks(folded),incoming);
+  assert.equal(folded.match(/class="gf-pulse"/g).length,4);
   assert.equal(folded.match(/class="gf-stream"/g).length,2);
   assert.doesNotMatch(folded,/原有任务|data-action="flow-line"/);
   // Completion is marked separately from task status. Apply the rule per branch.
@@ -66,6 +82,9 @@ test('only incoming connections to nodes with active tasks flow, including folde
   assert.deepEqual(activeLinks(view.render(p)),[['lobby','match']]);
   lobby.completed=true;
   assert.doesNotMatch(view.render(p),/data-active|gf-stream/);
+  const flowing=Array.from(view.render(p).matchAll(/<g class="gf-edge"[^>]*data-to="(\w+)"[^>]*>([\s\S]*?)<\/g>/g))
+    .filter(([, ,body])=>body.includes('gf-pulse')).map(([,to])=>to);
+  assert.deepEqual(flowing,['battle']);
   match.completed=false;
   assert.deepEqual(activeLinks(view.render(p)),incoming);
   tasks[0].status='done';
@@ -100,7 +119,15 @@ async function mountSelection(){
     card.querySelector=s=>s==='.gf-title'?element():null;
     return card;
   });
-  const edges=[{from:'login',to:'lobby',fromSide:'bottom',toSide:'top'},{from:'match',to:'login'},{from:'lobby',to:'match'}];
+  const edges=[{from:'login',to:'lobby',fromSide:'right',toSide:'left',lanes:[294,164,322]},
+    {from:'match',to:'login',fromSide:'bottom',toSide:'bottom',lanes:[200]},{from:'lobby',to:'match'}];
+  const lines=edges.map(({from,to},i)=>{
+    const hit={...element(),setAttribute(name,value){this[name]=value;}};
+    const group={...element(),dataset:{from,to,id:String(i)},querySelectorAll:s=>s==='path'?[hit]:[]};
+    hit.closest=s=>s==='.gf-edge'?group:null;
+    return {group,hit};
+  });
+  canvas.querySelectorAll=s=>s==='.gf-edge'?lines.map(line=>line.group):[];
   const tasks=items.map(n=>({id:'task-'+n.id,flowNode:n.id}));
   const p={...project,tasks,taskFlow:{version:1,nodes:items,edges}};
   const modal={open:false,close(){this.open=false;}};
@@ -110,7 +137,8 @@ async function mountSelection(){
   const writes=[];
   const view=runInNewContext(script+'\ntaskFlowView',{
     ...page,project:()=>p,$:s=>dom[s],CSS:{escape:s=>s},structuredClone,cancelAnimationFrame:noop,
-    data:{...page.data,flowAssignmentUndo:true,flowNodeCompletion:true},crypto:globalThis.crypto,
+    data:{...page.data,flowAssignmentUndo:true,flowNodeCompletion:true,flowEdgeRouting:true},crypto:globalThis.crypto,
+    select:()=>'',
     formModal:(title,subtitle,kind,body)=>Object.assign(modal,{open:true,title,body}),
     document:{createElement:()=>({style:{},remove:noop})},endpoint:s=>s,refresh:noop,toast:noop,
     api:async(path,method,body)=>{
@@ -125,8 +153,69 @@ async function mountSelection(){
   await map.onpointerup(pointer(28,35));
   assert.deepEqual(cards.map(c=>c.classList.contains('gf-selected')),[true,true,false]);
   assert.equal(map.classList.contains('gf-selecting'),false);
-  return {map,canvas,items,edges,cards,pointer,writes,view,modal,form,p};
+  return {map,canvas,items,edges,lines,cards,pointer,writes,view,modal,form,p};
 }
+
+test('dragging a straight link previews an offset, cancels cleanly and saves one undoable route',async()=>{
+  const {map,lines,edges,pointer,writes,view,p,modal}=await mountSelection();
+  const {hit}=lines[2],straight=hit.d;
+  const drag=()=>{
+    map.onpointerdown(pointer(603,94,hit));
+    map.onpointermove(pointer(620,184));
+    assert.notEqual(hit.d,straight);
+  };
+  drag();
+  map.onkeydown({key:'Escape'});
+  assert.equal(hit.d,straight);
+  assert.equal(writes.length,0);
+  drag();
+  const preview=hit.d;
+  await map.onpointerup(pointer(620,184));
+  assert.equal(modal.open,false);
+  assert.equal(writes.length,1);
+  assert.deepEqual(structuredClone(writes[0].edges[2]),{...edges[2],fromSide:'right',toSide:'left',lanes:[590,184,618]});
+  view.mount(p);
+  assert.equal(hit.d,preview);
+  await view.action('flow-undo');
+  assert.deepEqual(writes[1].edges,edges);
+  view.mount(p);
+  assert.equal(hit.d,straight);
+});
+
+test('dragging a short port leg adds a visible bend without moving the downstream segments',async()=>{
+  const {map,lines,pointer,writes,view,p}=await mountSelection();
+  const {hit}=lines[0],original=hit.d;
+  map.onpointerdown(pointer(287,94,hit));
+  map.onpointermove(pointer(287,130));
+  await map.onpointerup(pointer(287,130));
+  const {lanes}=writes[0].edges[0];
+  assert.ok(lanes[0]>281&&lanes[0]<294);
+  assert.deepEqual(Array.from(lanes.slice(1)),[130,294,164,322]);
+  view.mount(p);
+  assert.notEqual(hit.d,original);
+  assert.match(hit.d,/Q\d+,130 /);
+});
+
+test('a zoomed drag shifts only the selected vertical segment and a click can reset its route',async()=>{
+  const {map,lines,edges,pointer,writes,view,p,modal,form}=await mountSelection();
+  const {hit}=lines[0];
+  view.action('flow-zoom','out');
+  // At 90% zoom, moving 9 screen pixels advances x by 10 canvas pixels.
+  map.onpointerdown(pointer(320,142,hit));
+  map.onpointermove(pointer(329,160));
+  await map.onpointerup(pointer(329,160));
+  assert.deepEqual(Array.from(writes[0].edges[0].lanes),[304,164,322]);
+  assert.deepEqual(edges[0].lanes,[294,164,322]);
+  view.mount(p);
+  map.onpointerdown(pointer(329,142,hit));
+  await map.onpointerup(pointer(329,142));
+  assert.match(modal.body,/恢复自动布线/);
+  form.elements={fromSide:{value:'right'},toSide:{value:'left'},resetRoute:{checked:true}};
+  await form.onsubmit({preventDefault(){},stopPropagation(){}});
+  assert.deepEqual(structuredClone(writes[1].edges[0]),{from:'login',to:'lobby',fromSide:'right',toSide:'left'});
+  await view.action('flow-undo');
+  assert.deepEqual(writes[2].edges,writes[0].edges);
+});
 
 test('copy and paste remap only internal links and preserve layout and completion without tasks',async()=>{
   const {map,items,edges,writes,view,p}=await mountSelection();
@@ -145,7 +234,8 @@ test('copy and paste remap only internal links and preserve layout and completio
   assert.equal(b.x-a.x,items[1].x-items[0].x);
   assert.equal(b.y-a.y,items[1].y-items[0].y);
   assert.notEqual(a.y,items[0].y);
-  assert.deepEqual(structuredClone(writes[0].edges),[...edges,{...edges[0],from:a.id,to:b.id}]);
+  const dx=a.x-items[0].x,dy=a.y-items[0].y;
+  assert.deepEqual(structuredClone(writes[0].edges),[...edges,{...edges[0],from:a.id,to:b.id,lanes:[294+dx,164+dy,322+dx]}]);
   assert.deepEqual(p.tasks,tasks);
   await view.action('flow-undo');
   assert.deepEqual(writes[1].nodes,items);
@@ -190,6 +280,7 @@ test('left drag selects, right drag pans and moving a group is one undoable edit
   await map.onpointerup(pointer(290,220));
   assert.equal(writes.length,1);
   assert.deepEqual(writes[0].nodes.map(({x,y})=>[x,y]),[[-102,154],[194,154],[640,64]]);
+  assert.deepEqual(structuredClone(writes[0].edges.map(e=>e.lanes)),[[144,254,172],[200],undefined]);
   await view.action('flow-undo');
   assert.equal(writes.length,2);
   assert.deepEqual(writes[1].nodes,items);

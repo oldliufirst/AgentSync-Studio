@@ -6,14 +6,13 @@
 
 [快速开始](#快速开始) · [团队升级](#团队升级) · [MCP 使用与排查](#mcp-使用与排查) · [MIT 许可](LICENSE)
 
-## [v0.0.10 发布说明](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.10)
+## [v0.0.11 发布说明](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.11)
 
-[Windows x64 安装包](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/AgentSyncSetup-0.0.10-win-x64.exe) · [后端 ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/AgentSync-Backend-0.0.10.zip) · [更新脚本](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/Update-Server.ps1) · [SHA-256 校验值](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.10/SHA256SUMS.txt)
+[Windows x64 安装包](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/AgentSyncSetup-0.0.11-win-x64.exe) · [后端 ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/AgentSync-Backend-0.0.11.zip) · [更新脚本](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/Update-Server.ps1) · [SHA-256 校验值](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/SHA256SUMS.txt)
 
-- **MCP 新增 5 个工具**，支持查看和编辑流程导图、批量关联任务、上传和核对任务输入附件。
-- **管理员**可以查看他人负责或尚未分配的任务并更新状态，无需切换本人正在执行的任务。
-- **P4 跨 Stream 回执**支持经后台批准的 `import+` 目录映射。[配置示例](#p4-跨-stream-回执)
-- **启动方式有变**。`npm start` 和 `Start Backend.cmd` 默认启用团队模式。仅在本机使用时请运行 `node server.mjs`。
+- **流向动画**沿箭头显示流程方向，流向进行中任务的连线会加亮。工具栏可单独开关动画。
+- **手动布线**支持拖动线段、保存位置、撤销和恢复自动布线。成组移动或复制节点时，内部连线随之移动。[查看操作说明](#编辑流程导图)
+- **MCP** 的 `get_task_flow` 和 `update_task_flow` 支持读写手动线段坐标 `lanes`。请先更新后台，再更新桌面端并重新加载 MCP。
 
 ## 快速开始
 
@@ -24,7 +23,7 @@ Windows 客户端和后端都支持简体中文和英文。已有团队请先看
 在服务器上安装 **Node.js 24 或以上版本**。下载上方安装包、后端 ZIP 和校验文件。在下载目录运行以下命令，逐项比对文件名和 SHA-256，再将 ZIP 完整解压到可写目录。无需运行 `npm install`。
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.10.zip','AgentSyncSetup-0.0.10-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.11.zip','AgentSyncSetup-0.0.11-win-x64.exe'
 Get-Content -LiteralPath 'SHA256SUMS.txt'
 ~~~
 
@@ -82,7 +81,9 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 
 左键拖动空白处框选，右键平移，滚轮缩放。按 Ctrl+C、Ctrl+V 可复制选中节点及其内部连线，任务仍关联原节点。按 Del 并确认后删除所选节点和相关连线，任务保留。按 Ctrl+Z 可撤销最近一次编辑。
 
-「标记完成」会把节点变为绿色，不会更改任务状态。下游节点有进行中的任务时，连线沿箭头方向流动。两端都已标记完成时，连线保持静止。
+管理员可直接拖动线段，横线可上下移动，竖线可左右移动。拖动直线会自动增加折角，松开后位置随导图保存。按 Esc 取消拖动。点击连线可以调整出线和进线位置，勾选「恢复自动布线」并保存即可取消手动调整。改变端点方向也会重新布线。
+
+「流向动画」沿箭头方向显示连线流向，下游节点有进行中的任务时会加亮。两端都已标记完成的连线保持静止。「标记完成」会把节点变为绿色，不会更改任务状态。系统开启减少动态效果时，动画默认关闭，可在工具栏手动开启。
 
 ## MCP 使用与排查
 
@@ -97,7 +98,7 @@ Codex 通过工作区 `.codex/config.toml` 启动客户端自带的 Node，插�
 1. 管理员用 `create_task` 发布任务，在 `data` 中填写 `title` 和 `description` 等任务字段。保留返回的 `id` 作为 `taskId`。`create_task` 和 `edit_task` 会拒绝 `resources`、`resourceIds` 和 `flowNode` 等不支持的字段。
 2. 管理员或当前负责人用 `upload_task_resource` 为任务添加输入附件。传入 `projectId`、`taskId`、文件名 `name` 和一项文件来源。文本用 `content`，二进制用 `contentBase64`，更新后的本机 MCP 也可用相对当前账号的 `localPath`，例如 `AIStructure/ai-documents/<来源任务ID>/需求.md`，文件名须一致。单文件最多 2 MiB，JSON 请求最多 3 MiB。旧版本机连接还受单行长度限制。
 3. 用 `list_task_resources` 按 `projectId` 和 `taskId` 核对名称、字节数和 SHA-256。上传失败只补传缺失附件。同一上传人再次上传同名同内容的文件时，已有匹配记录会返回 `duplicate: true`。
-4. 项目成员用 `get_task_flow` 读取 `projectId` 对应的导图和任务。管理员用 `update_task_flow` 传入 `projectId`、`expectedVersion`（读取的 `version`）、完整 `nodes` 和 `edges`。节点支持 `completed`，连线支持 `fromSide` 和 `toSide`。删除节点前，在 `expectedRemovedTasks` 中列出会解除关联的全部有效任务 ID。
+4. 项目成员用 `get_task_flow` 读取 `projectId` 对应的导图和任务。管理员用 `update_task_flow` 传入 `projectId`、`expectedVersion`（读取的 `version`）、完整 `nodes` 和 `edges`。节点支持 `completed`，连线支持 `fromSide` 和 `toSide`。请保留手动连线的 `lanes` 坐标数组，省略该字段会恢复自动布线。删除节点前，在 `expectedRemovedTasks` 中列出会解除关联的全部有效任务 ID。
 5. 管理员用 `set_task_flow_assignments` 传入 `projectId`、`expectedVersion` 和 `changes` 批量调整任务。示例 `[{"id":"任务完整ID","expected":null,"node":"login"}]` 将未关联的任务移到登录节点。`expected` 必须匹配原 `flowNode`，目标 `node` 为 `null` 时解除关联。出现冲突先重新读取导图，整批修改均不会生效。
 
 ### 管理他人任务与编辑冲突
@@ -131,17 +132,17 @@ Codex 通过工作区 `.codex/config.toml` 启动客户端自带的 Node，插�
 ./Update-Server.ps1 -Check
 
 # 更新到指定版本，按需重启运行中的 Windows 后端
-./Update-Server.ps1 -Version 0.0.10
+./Update-Server.ps1 -Version 0.0.11
 ~~~
 
-省略 `-Version 0.0.10` 可升级到最新正式版，自定义端口时加 `-Port 端口号`。脚本默认检查 4310，拒绝降级。较早的内部预览版可能版本号更高，请在独立目录验证。原版 0.0.4 ZIP 用户需先停服，用修订版后端包覆盖程序文件，保留 `data` 和 `artifacts`，以支持平滑停止。
+省略 `-Version 0.0.11` 可升级到最新正式版，自定义端口时加 `-Port 端口号`。脚本默认检查 4310，拒绝降级。较早的内部预览版可能版本号更高，请在独立目录验证。原版 0.0.4 ZIP 用户需先停服，用修订版后端包覆盖程序文件，保留 `data` 和 `artifacts`，以支持平滑停止。
 
 - Git 源码部署要求工作区干净，按官方版本标签快进。解压包部署会先在 `artifacts/server-update-*/previous` 备份即将覆盖的文件。两种方式都保留 `data`。
 - 脚本校验 GitHub 正式版附件的 SHA256，将同版本 Windows 安装包放到服务端。版本已一致时也能补齐缺失的安装包。
 - Windows 下，脚本会核对当前目录、监听进程和运行版本。文件更新成功或进程仍在运行旧版时，会按原来的本机或局域网模式在后台重启，并校验服务版本和客户端安装包。重复执行不会重启已同步的服务。重启会短暂中断连接，请在维护窗口操作。进程号和日志位于 `data/deployment`。
 - 如果旧版以相对路径启动且没有进程记录，或无法核实服务身份，请先手动停服。非 Windows 系统也请先停服。原先未运行的服务不会自动启动，请按原方式执行 `node server.mjs` 或 `node scripts/serve-team.mjs 局域网IPv4地址`。
 
-手动部署时，将 `AgentSyncSetup-0.0.10-win-x64.exe` 放到后端的 `artifacts/desktop-0.0.10/` 下。通过 `/api/client/desktop-release` 查看安装包版本和摘要，通过 `/api/client/desktop-download` 下载安装包。缺少安装包时，其他业务 API 仍可使用。
+手动部署时，将 `AgentSyncSetup-0.0.11-win-x64.exe` 放到后端的 `artifacts/desktop-0.0.11/` 下。通过 `/api/client/desktop-release` 查看安装包版本和摘要，通过 `/api/client/desktop-download` 下载安装包。缺少安装包时，其他业务 API 仍可使用。
 
 Windows 本机 MCP 凭据由当前 Windows 用户的 DPAPI 保护。默认私有目录的旧凭据在新版首次读取时迁移。请先更新共用同一凭据的客户端，再重新加载 MCP。修改密码会撤销原 MCP 令牌。
 
