@@ -278,7 +278,27 @@ function rules(p){return head(uiText('规范与文档'),uiText('项目规范由�
 function integrations(p){return head(uiText('版本库连接'),uiText('一个项目可以连接多个仓库，分别管理服务端、客户端与资源。'),p.admin?btn(icon('plus')+uiText('添加版本库'),'new-repository','','primary'):'')+`<div class="notice warn">${uiText("以下是连接配置，不代表已连通远端或完成成员授权。请在项目人员中设置谁可以拉取这些版本库。")}</div><div class="grid-two"><section>${p.repositories.map(r=>`<article class="repo-row panel"><div class="row"><div class="actions">${icon('git')}<strong>${esc(repoLabel(r))}</strong>${tag(r.vcs==='git'?'Git / Gitee':r.vcs==='p4'?'Perforce / P4V':'SVN','gray')}</div><div class="actions">${tag(r.vcs==='p4'?uiText('按本机账号认证'):uiText('待验证连接'),'amber')}${p.admin&&r.vcs==='p4'?btn(uiText('读取 / 设置 Stream'),'configure-p4-stream',r.id,'sm'):''}${p.admin?btn(uiText('删除'),'delete-repository',r.id,'danger sm'):''}</div></div><p class="mono">${esc(r.url)}</p><div class="small muted">${uiText("分支 / Stream：")}${esc(r.branch)} · ${p.tasks.filter(t=>t.repositoryId===r.id).length} ${uiText("个任务")}</div></article>`).join('')||empty(uiText('暂未配置版本管理。项目管理员可在这里添加版本库。'),'git')}</section><aside class="panel"><h3>${uiText("每个任务绑定一个仓库")}</h3><p class="small muted">${uiText("跨仓库需求拆成多个子任务，通过父任务协调。每种版本系统保留自己的检出、提交和审核方式。")}</p><div class="separator"></div><h3>${uiText("成果按任务归集")}</h3><p class="small muted">${uiText("文件在对应仓库存储；任务下登记路径、版本、原作者与说明。转交后归接收人接管，原作者保持不变。")}</p></aside></div>`;}
 function archive(p){return head(uiText('文档保留'),uiText('先判断引用与交接，再归档旧文档，保留可追溯的项目历史。'),btn(uiText('保留策略'),'retention-settings','','primary'))+`<div class="notice">${uiText("当前 MVP 提供归档候选预览，尚不执行定时清理。活动任务、最新报告、有关联资料或交接的任务始终保留。")}</div><div class="panel"><h3>${uiText("已完成任务 · ")}${p.retentionDays} ${uiText("天保留期")}</h3><p class="muted small">${uiText("候选报告需要早于保留期，且不是任务最新一步。规范、工具、成果索引与讨论不自动清理。")}</p>${btn(uiText('检查归档候选'),'retention-preview')}<div id="retention-result"></div></div>`;}
 let outputImages=[];
-function outputImagePreview(task,output){if(!output.blobId||!output.mediaType)return '';const url='/api'+endpoint(`/tasks/${task.id}/outputs/${output.id}`);return `<a class="output-image-preview" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${esc(output.name)}" loading="lazy"></a><a class="btn sm" href="${url}?download=1">${uiText("下载图片")}</a>`;}
+function outputImagePreview(task,output){
+ if(!output.blobId||!output.mediaType)return '';
+ const url='/api'+endpoint(`/tasks/${task.id}/outputs/${output.id}`);
+ return `<button type="button" class="output-image-preview" aria-haspopup="dialog"><img src="${url}" alt="${esc(output.name)}" loading="lazy"></button><a class="btn sm" href="${url}?download=1">${uiText("下载图片")}</a>`;
+}
+function openOutputImage(thumbnail){
+ // In the desktop WebView, same-origin popups replace the workspace.
+ const viewer=document.createElement('dialog');
+ viewer.className='output-image-viewer';
+ viewer.setAttribute('aria-label',thumbnail.alt||uiText('图片'));
+ viewer.innerHTML=`<div class="modal-head"><strong>${esc(thumbnail.alt)}</strong><button type="button" class="btn quiet sm" autofocus>${icon('close')}${uiText('关闭')}</button></div>`;
+ const image=thumbnail.cloneNode();
+ image.loading='eager';
+ viewer.append(image);
+ viewer.addEventListener('click',event=>{
+  if(event.target===viewer||event.target.closest('button'))viewer.close();
+ });
+ viewer.addEventListener('close',()=>viewer.remove(),{once:true});
+ document.body.append(viewer);
+ viewer.showModal();
+}
 function clearOutputImages(){for(const image of outputImages)URL.revokeObjectURL(image.url);outputImages=[];}
 function outputImageField(files=false){return `<div class="output-image-drop" data-output-image-drop tabindex="0" aria-label="${files?uiText('文件'):uiText('图片')}${uiText("上传区域")}"><strong>${files?uiText('拖拽文件到这里，也可按 Ctrl+V 粘贴图片'):uiText('拖拽图片到这里，或按 Ctrl+V 粘贴图片')}</strong><label class="btn" for="output-image-files">${uiText("选择")}${files?uiText('文件'):uiText('图片')}</label><input id="output-image-files" name="outputImages" type="file" ${files?'':'accept="image/png,image/jpeg,image/gif,image/webp,.png,.jpg,.jpeg,.gif,.webp"'} multiple><small>${files?uiText('支持图片、文档、模型、压缩包等附件'):uiText('支持 PNG、JPG、GIF、WebP')}，${uiText("可多选；每个文件最多 ")}${Math.floor((data.maxUploadBytes||536870912)/1048576)} MB。</small></div><div class="output-image-selection" data-output-image-selection aria-live="polite"></div><p class="small muted" data-upload-progress></p>`;}
 function renderOutputImages(form){form.querySelector('[data-output-image-selection]').innerHTML=outputImages.map((image,index)=>`<article class="output-image-item">${/\.(png|jpe?g|gif|webp)$/i.test(image.file.name)?`<img src="${image.url}" alt="${esc(image.file.name)}">`:''}<div><strong>${esc(image.file.name)}</strong><p class="small muted">${Math.ceil(image.file.size/1024)} KB${image.uploaded?uiText(' · 已上传'):''}</p>${image.uploaded?'':`<button type="button" class="btn sm" data-remove-output-image="${index}">${uiText("移除")}</button>`}</div></article>`).join('');}
@@ -305,7 +325,9 @@ document.addEventListener('drop',e=>{const form=e.target.closest('form[data-form
 document.addEventListener('close',e=>{if(e.target.id==='modal'&&!e.target.open)clearOutputImages();},true);
 // Keep the live region above the native backdrop and outside replaceable modal content.
 $('#modal').addEventListener('close',event=>{
- if(!event.currentTarget.open)document.body.append($('#toast'));
+ if(event.currentTarget.open)return;
+ $('.output-image-viewer[open]')?.close();
+ document.body.append($('#toast'));
 });
 function openModal(title,subtitle,body,footer='',wide=false){
  clearOutputImages();
@@ -487,6 +509,8 @@ async function action(name,id){
 }
 function download(name,content,type){const url=URL.createObjectURL(new Blob([content],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 document.addEventListener('click',async e=>{
+ const preview=e.target.closest('.output-image-preview');
+ if(preview){openOutputImage(preview.querySelector('img'));return;}
  const removeImage=e.target.closest('[data-remove-output-image]');if(removeImage){e.preventDefault();const form=removeImage.closest('form');if(form.dataset.uploading==='true')return;const index=Number(removeImage.dataset.removeOutputImage),image=outputImages[index];if(image&&!image.uploaded){URL.revokeObjectURL(image.url);outputImages.splice(index,1);renderOutputImages(form);}return;}
  const button=e.target.closest('[data-page],[data-action],[data-filter],[data-detail-tab],[data-admin-tab],[data-member-tab]');if(!button)return;e.preventDefault();
  if(button.dataset.action==='remove-role-folder'){button.closest('[data-role-folder]').remove();return;}
