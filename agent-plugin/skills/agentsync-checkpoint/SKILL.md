@@ -22,9 +22,13 @@ AI 进度与辅助 MD 保存在本人账号 `AIStructure/ai-documents/任务ID/`
 
 分别报告本机 nodeId、uploaded、backendState 和适用的版本回执。提交或上传失败且节点已保存在本机时，使用原 nodeId 调用 retry_task_node，不重复创建或提交。结果未知时先核实节点状态，无法确认则报告不确定性。删除节点时，负责人或有版本库权限的项目管理员可在 EXE 选择先反向提交；该操作只由人员在删除面板发起，Agent 不得自动执行。原始历史保留，撤回成功后才删除节点。后台删除的节点不得恢复；更新不批量上传历史草稿。
 
+新建节点后，本机 MCP 会自动上报停止执行。如果返回 `executionError`，先检查节点自身的上传结果。连接恢复后，可用原 taskId 和 contextId 调用 `report_task_execution`，传入 action=`stop`。仅停止信号失败时不要重建或补传节点。
+
 ## English
 
 Use only inside the account's connected project. Verify the project, path and account marker without reading credentials. Call `resume_task`, reselect if needed and stop unless the owner, permissions, assignment revision and task ID are clear. Write summaries in the user's language.
+
+Creating a checkpoint automatically reports a stop. If `executionError` is present, check the upload result separately. Retry `report_task_execution` with action `stop` and the original taskId and contextId when reconnected. Never recreate or resend an uploaded checkpoint just to retry a stop.
 
 Call local `create_task_node` with your contextId, taskId and a factual summary covering title, completed work, verification, blockers and next steps. Identify changed files and classify project deliverables separately from auxiliary notes. Keep code and assets in the authorized project directories. Never include full conversations, terminal logs, secrets or code in the summary.
 

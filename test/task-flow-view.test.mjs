@@ -46,6 +46,82 @@ test('flow renders saved branches and escapes names without exposing editing to 
   assert.match(view,/data-action="detail" data-id="task"/);
 });
 
+test('AI execution is independent of workflow status and remains visible on folded nodes',()=>{
+  const tasks=['running','disconnected','stopped','running'].map((status,i)=>({
+    ...project.tasks[0],id:String(i),title:'<task '+i+'>',flowNode:'work',
+    status:status==='running'?'todo':'active',aiExecution:{status}
+  }));
+  const p={...project,id:'ai-view',admin:false,tasks,taskFlow:{
+    version:1,nodes:[{id:'start',name:'入口'},{id:'work',name:'执行'}],edges:[{from:'start',to:'work'}]
+  }};
+  const view=openView({project:()=>p,states:{active:'进行中',todo:'待开始'}});
+  const html=view.render(p);
+  assert.match(html,/待开始[^<]*<span class="ai-status ai-running">AI 执行中/);
+  assert.match(html,/进行中[^<]*<span class="ai-status ai-disconnected">AI 已断开/);
+  assert.match(html,/进行中[^<]*<span class="ai-status ai-stopped">AI 已停止/);
+  assert.match(html,/data-to="work" data-active/);
+  view.action('flow-toggle','work');
+  const folded=view.render(p);
+  assert.doesNotMatch(folded,/<task |data-action="detail"/);
+  assert.match(folded,/AI 执行中 2/);
+  assert.match(folded,/AI 已断开 1/);
+  assert.match(folded,/AI 已停止 1/);
+  assert.match(folded,/data-active/);
+  for(const task of tasks.filter(t=>t.status==='active')){
+    assert.doesNotMatch(view.render({...p,tasks:[task]}),/data-active|gf-stream|gf-pulse/);
+  }
+  // Activity on a second task keeps a shared branch lit.
+  assert.match(view.render({...p,tasks:[tasks[1],{...project.tasks[0],flowNode:'work'}]}),/data-active/);
+});
+
+test('the unlinked task list shows AI counts and opens for non-admins',()=>{
+  const orphan={...project.tasks[0],id:'orphan',flowNode:null,aiExecution:{status:'disconnected'}};
+  const p={...project,admin:false,tasks:[...project.tasks,orphan]};
+  let list;
+  const view=openView({project:()=>p,openModal:()=>{},taskTable:(_,tasks)=>{list=tasks;}});
+  assert.match(view.render(p),/data-action="flow-unlinked"[^>]*>未关联节点的任务 · 1.*AI 已断开 1/);
+  view.action('flow-unlinked');
+  assert.deepEqual(list.map(t=>t.id),['orphan']);
+});
+
+test('the admin list, board and detail show localized badges and poll an open detail in place',async()=>{
+  const read=name=>readFileSync(new URL('../public/'+name+'.js',import.meta.url),'utf8');
+  const app=read('app');
+  const t={...project.tasks[0],priority:'P1',outputs:[],reports:[],resources:[],handoffs:[],paths:[],
+    aiExecution:{status:'running',startedAt:'2026-01-01T00:00:00.000Z'}};
+  const p={...project,tasks:[t],members:[],repositories:[]};
+  const state={revision:'1',projects:[p],user:page.data.user,users:[]};
+  const modal={addEventListener(){},open:true},content={},slot={dataset:{aiTask:t.id}};
+  const body={dataset:{},isConnected:true,querySelectorAll:()=>[slot]};
+  const dom={'#modal':modal,'#modal-content':content,'#modal[open] .modal-body:has([data-ai-task])':body};
+  const requests=[];
+  const ui=runInNewContext([
+    read('english'),"const uiText=s=>studioEnglish[s]??s,studioLanguage='en';",read('projects'),script,
+    app.slice(0,app.lastIndexOf('readRoute();')),
+    'applyState(state,false);({allTasks,taskTable,board,showDetail,checkSharedState})'
+  ].join('\n'),{
+    state,setInterval(){},localStorage:page.localStorage,location:{pathname:'/admin'},window:{addEventListener(){}},
+    document:{addEventListener(){},querySelector:s=>dom[s],documentElement:{lang:'en'}},AbortSignal,
+    fetch:async path=>{
+      requests.push(path);
+      const aiExecution={status:'disconnected',lastHeartbeatAt:t.aiExecution.startedAt};
+      return {ok:true,json:async()=>({revision:'2',projects:[{...p,tasks:[{...t,aiExecution}]}]})};
+    }
+  });
+  ui.showDetail(t.id);
+  for(const html of [ui.allTasks(),ui.taskTable(p,p.tasks),ui.board(p),content.innerHTML]){
+    assert.match(html,/In progress/);
+    assert.match(html,/AI running/);
+    assert.match(html,/Started · /);
+  }
+  await ui.checkSharedState();
+  assert.match(slot.innerHTML,/AI disconnected/);
+  assert.match(slot.innerHTML,/Last heartbeat/);
+  assert.equal(state.revision,'1');
+  await ui.checkSharedState();
+  assert.deepEqual(requests,['/api/state?since=1','/api/state?since=2']);
+});
+
 test('viewers can override reduced motion locally without changing the graph',()=>{
   const button={getAttribute:key=>button[key],setAttribute:(key,value)=>button[key]=value,'aria-pressed':'false'};
   const options={data:{user:{id:'motion-viewer'}},matchMedia:()=>({matches:true}),$:s=>s==='.gf-motion'?button:null,

@@ -17,6 +17,8 @@ A unique match can start work immediately. If a name matches more than one task,
 
 ## Resume and report
 
+Open **Flow & tasks → Flowchart** to see AI activity. A ready workspace starts reporting. An explicit stop or a new checkpoint ends the run. Closing the connection or missing heartbeats for 45 seconds marks it disconnected. These indicators leave the task's workflow status unchanged.
+
 - The agentsync-task skill uses `resume_task` and `select_task`. For missing tasks, use `update_workspace`, then check the assignee and project. Never switch silently to a different task.
 - The agentsync-checkpoint skill uses local MCP to capture completed work, verification, blockers and next steps. HTTP MCP cannot read local files.
 - Automatic commits are off by default. Only the current assignee controls the task switch. If a checkpoint fails, fix the cause and retry the original checkpoint with `retry_task_node`. Do not duplicate a commit.

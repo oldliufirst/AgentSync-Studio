@@ -6,13 +6,13 @@
 
 [快速开始](#快速开始) · [团队升级](#团队升级) · [MCP 使用与排查](#mcp-使用与排查) · [MIT 许可](LICENSE)
 
-## [v0.0.11 发布说明](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.11)
+## [v0.0.12 发布说明](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.12)
 
-[Windows x64 安装包](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/AgentSyncSetup-0.0.11-win-x64.exe) · [后端 ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/AgentSync-Backend-0.0.11.zip) · [更新脚本](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/Update-Server.ps1) · [SHA-256 校验值](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/SHA256SUMS.txt)
+[Windows x64 安装包](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.12/AgentSyncSetup-0.0.12-win-x64.exe) · [后端 ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.12/AgentSync-Backend-0.0.12.zip) · [更新脚本](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.12/Update-Server.ps1) · [SHA-256 校验值](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.12/SHA256SUMS.txt)
 
-- **流向动画**沿箭头显示流程方向，流向进行中任务的连线会加亮。工具栏可单独开关动画。
-- **手动布线**支持拖动线段、保存位置、撤销和恢复自动布线。成组移动或复制节点时，内部连线随之移动。[查看操作说明](#编辑流程导图)
-- **MCP** 的 `get_task_flow` 和 `update_task_flow` 支持读写手动线段坐标 `lanes`。请先更新后台，再更新桌面端并重新加载 MCP。
+- **AI 执行状态**会在流程导图、任务看板、总任务和详情中自动刷新，区分执行中、已断开和已停止。
+- **折叠节点**会按状态汇总任务数量。点击「未关联节点的任务」也能查看 AI 的执行情况。[查看判定规则](#在导图上查看-ai-执行状态)
+- **升级顺序**为后端、桌面端、项目插件。重新加载 MCP 后，本机工作区准备就绪时会自动开始上报。
 
 ## 快速开始
 
@@ -23,7 +23,7 @@ Windows 客户端和后端都支持简体中文和英文。已有团队请先看
 在服务器上安装 **Node.js 24 或以上版本**。下载上方安装包、后端 ZIP 和校验文件。在下载目录运行以下命令，逐项比对文件名和 SHA-256，再将 ZIP 完整解压到可写目录。无需运行 `npm install`。
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.11.zip','AgentSyncSetup-0.0.11-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.12.zip','AgentSyncSetup-0.0.12-win-x64.exe'
 Get-Content -LiteralPath 'SHA256SUMS.txt'
 ~~~
 
@@ -85,6 +85,22 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 
 「流向动画」沿箭头方向显示连线流向，下游节点有进行中的任务时会加亮。两端都已标记完成的连线保持静止。「标记完成」会把节点变为绿色，不会更改任务状态。系统开启减少动态效果时，动画默认关闭，可在工具栏手动开启。
 
+### 在导图上查看 AI 执行状态
+
+从 0.0.12 起，先更新后端和桌面端，再更新项目插件并重新加载 MCP。导图、任务看板、总任务和详情会在原任务状态旁显示 AI 标记。收起节点可看各状态数量，点击「未关联节点的任务」可查看还没放进导图的任务。未上报过的任务没有标记。
+
+| 导图标记 | 何时显示 |
+| --- | --- |
+| AI 执行中 | 本机 MCP 成功准备工作区，或负责人通过 MCP 上报开始。仅查看、选择或恢复任务不会触发。 |
+| AI 已断开 | MCP 连接关闭或后台 45 秒未收到心跳。超时后，原执行仍有效时收到新心跳会恢复。 |
+| AI 已停止 | 主动停止、在同一对话切换任务、创建阶段节点，或任务转入阻塞、待审核、已完成。 |
+
+同一任务有多个对话时，只要还有一个在运行，导图就显示执行中。停止或断开后，若节点内没有其他进行中的任务，入线动画暂停。这些信号不会改变任务状态或验收结果。
+
+本机 `prepare_task_workspace` 返回 `ready=true` 后自动上报，正常每 15 秒发一次心跳。长任务请按插件提示每 4 分钟调用一次 `report_task_execution`，传入当前 `taskId`、`contextId` 和 `action="heartbeat"`。主动暂停或取消时传 `action="stop"`，继续时重新准备工作区。AI 客户端强制中断且没有发送停止信号时，后台只能根据心跳判断断开。如果 MCP 进程仍在运行，连续 5 分钟没有执行操作或主动续期后，它会停止自动发送心跳。只读刷新不续期。
+
+直接连接 HTTP MCP 时，`report_task_execution` 需要 `projectId`、`taskId`、`assignmentVersion` 和 `policyVersion`。先发 `action="start"`，随后用返回的 `executionId` 每 15 秒发送 `heartbeat`，结束时发送 `stop` 或 `disconnect`。`list_tasks` 和 `get_task_flow` 的 `aiExecution` 只返回状态和时间。
+
 ## MCP 使用与排查
 
 Codex 通过工作区 `.codex/config.toml` 启动客户端自带的 Node，插件负责提供技能，避免重复注册 MCP。 在绑定的工作目录打开新对话，先做一次只读检查。
@@ -132,17 +148,17 @@ Codex 通过工作区 `.codex/config.toml` 启动客户端自带的 Node，插�
 ./Update-Server.ps1 -Check
 
 # 更新到指定版本，按需重启运行中的 Windows 后端
-./Update-Server.ps1 -Version 0.0.11
+./Update-Server.ps1 -Version 0.0.12
 ~~~
 
-省略 `-Version 0.0.11` 可升级到最新正式版，自定义端口时加 `-Port 端口号`。脚本默认检查 4310，拒绝降级。较早的内部预览版可能版本号更高，请在独立目录验证。原版 0.0.4 ZIP 用户需先停服，用修订版后端包覆盖程序文件，保留 `data` 和 `artifacts`，以支持平滑停止。
+省略 `-Version 0.0.12` 可升级到最新正式版，自定义端口时加 `-Port 端口号`。脚本默认检查 4310，拒绝降级。较早的内部预览版可能版本号更高，请在独立目录验证。原版 0.0.4 ZIP 用户需先停服，用修订版后端包覆盖程序文件，保留 `data` 和 `artifacts`，以支持平滑停止。
 
 - Git 源码部署要求工作区干净，按官方版本标签快进。解压包部署会先在 `artifacts/server-update-*/previous` 备份即将覆盖的文件。两种方式都保留 `data`。
 - 脚本校验 GitHub 正式版附件的 SHA256，将同版本 Windows 安装包放到服务端。版本已一致时也能补齐缺失的安装包。
 - Windows 下，脚本会核对当前目录、监听进程和运行版本。文件更新成功或进程仍在运行旧版时，会按原来的本机或局域网模式在后台重启，并校验服务版本和客户端安装包。重复执行不会重启已同步的服务。重启会短暂中断连接，请在维护窗口操作。进程号和日志位于 `data/deployment`。
 - 如果旧版以相对路径启动且没有进程记录，或无法核实服务身份，请先手动停服。非 Windows 系统也请先停服。原先未运行的服务不会自动启动，请按原方式执行 `node server.mjs` 或 `node scripts/serve-team.mjs 局域网IPv4地址`。
 
-手动部署时，将 `AgentSyncSetup-0.0.11-win-x64.exe` 放到后端的 `artifacts/desktop-0.0.11/` 下。通过 `/api/client/desktop-release` 查看安装包版本和摘要，通过 `/api/client/desktop-download` 下载安装包。缺少安装包时，其他业务 API 仍可使用。
+手动部署时，将 `AgentSyncSetup-0.0.12-win-x64.exe` 放到后端的 `artifacts/desktop-0.0.12/` 下。通过 `/api/client/desktop-release` 查看安装包版本和摘要，通过 `/api/client/desktop-download` 下载安装包。缺少安装包时，其他业务 API 仍可使用。
 
 Windows 本机 MCP 凭据由当前 Windows 用户的 DPAPI 保护。默认私有目录的旧凭据在新版首次读取时迁移。请先更新共用同一凭据的客户端，再重新加载 MCP。修改密码会撤销原 MCP 令牌。
 

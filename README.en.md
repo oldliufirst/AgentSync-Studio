@@ -6,13 +6,13 @@
 
 [Quick start](#quick-start) · [Team upgrades](#team-upgrades) · [Using and troubleshooting MCP](#using-and-troubleshooting-mcp) · [MIT license](LICENSE)
 
-## [v0.0.11 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.11)
+## [v0.0.12 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.12)
 
-[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/AgentSyncSetup-0.0.11-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/AgentSync-Backend-0.0.11.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.11/SHA256SUMS.txt)
+[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.12/AgentSyncSetup-0.0.12-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.12/AgentSync-Backend-0.0.12.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.12/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.12/SHA256SUMS.txt)
 
-- **Animate flow** shows the direction of each link and highlights links leading to active tasks. Turn animation on or off in the toolbar.
-- **Manual routing** lets admins drag segments, save their positions, undo changes and restore automatic routing. Internal links move with a group when you move or copy it. [See the flowchart guide](#edit-the-flowchart)
-- **MCP** tools `get_task_flow` and `update_task_flow` can read and write manual segment coordinates in `lanes`. Upgrade the server first, then update the desktop app and reload MCP.
+- **AI activity** updates automatically on the flowchart, task board, task list and task details. See which tasks are running, disconnected or stopped.
+- **Folded nodes** show counts by AI status. You can also open the list of unlinked tasks to check their activity. [See how activity is detected](#check-ai-activity-on-the-flowchart)
+- **Upgrade** the backend first, then the desktop app and project plugin. Reload MCP to enable automatic reporting when a local workspace is ready.
 
 ## Quick start
 
@@ -23,7 +23,7 @@ The same installer and backend support English and Simplified Chinese. For an ex
 Install **Node.js 24 or later** on the server. Download the installer, backend ZIP and checksums above. Run these commands in the download folder and compare the hash for each filename. Extract the ZIP into a writable directory. You can skip `npm install`.
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.11.zip','AgentSyncSetup-0.0.11-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.12.zip','AgentSyncSetup-0.0.12-win-x64.exe'
 Get-Content -LiteralPath 'SHA256SUMS.txt'
 ~~~
 
@@ -85,6 +85,22 @@ Admins can drag horizontal segments up or down and vertical segments left or rig
 
 **Animate flow** shows motion toward the arrow, with brighter pulses on links leading to active tasks. Links between two completed nodes stay still. **Mark complete** turns a node green without changing task status. If your system requests reduced motion, animation starts off. You can turn it on in the toolbar.
 
+### Check AI activity on the flowchart
+
+With 0.0.12 or newer, update the backend and desktop app, refresh the project plugin and reload MCP. AI indicators appear on the flowchart, task board, task list and details alongside the workflow status. Collapse a node to see counts or open the list of unlinked tasks. Tasks without a report have no AI indicator.
+
+| Indicator | Meaning |
+| --- | --- |
+| AI running | Local MCP prepared the workspace successfully or the assignee reported a start. Selecting, viewing or resuming a task alone does not start reporting. |
+| AI disconnected | The MCP connection closed or the backend missed heartbeats for 45 seconds. A valid heartbeat can restore a timed-out run. |
+| AI stopped | The agent stopped, switched tasks in the same context, or created a checkpoint. Moving a task to blocked, review or done also stops reporting. |
+
+If any conversation on a task is still running, the task shows as running. Incoming animation pauses when AI stops or disconnects and the node has no other active work. These signals leave task status and acceptance unchanged.
+
+Local MCP starts sending heartbeats every 15 seconds when `prepare_task_workspace` returns `ready=true`. For long runs call `report_task_execution` every four minutes with `taskId`, `contextId` and `action="heartbeat"`. Use `action="stop"` when pausing or cancelling. Prepare the workspace again to resume. A forced cancellation without a stop signal can only be inferred as a disconnect. If the local MCP process stays open, it stops sending heartbeats after five minutes without execution activity or explicit renewal. Read-only refreshes do not renew the run.
+
+Direct HTTP MCP clients supply `projectId`, `taskId`, `assignmentVersion` and `policyVersion` to `report_task_execution`. Send `action="start"`, then use the returned `executionId` for `heartbeat` every 15 seconds and for `stop` or `disconnect`. The `aiExecution` field in `list_tasks` and `get_task_flow` contains only the status and timestamps.
+
 ## Using and troubleshooting MCP
 
 Codex starts the bundled Node executable through the workspace `.codex/config.toml`. The plugin supplies skills without registering a duplicate MCP server. Open a new conversation in the bound folder and try a read-only check.
@@ -132,10 +148,10 @@ Clients check the connected server for updates. The administrator decides when t
 ./Update-Server.ps1 -Check
 
 # Install the specified version and restart a running Windows backend if needed
-./Update-Server.ps1 -Version 0.0.11
+./Update-Server.ps1 -Version 0.0.12
 ~~~
 
-Omit `-Version 0.0.11` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
+Omit `-Version 0.0.12` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
 
 A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
 
@@ -143,7 +159,7 @@ On Windows the updater verifies the listener, project path and running version. 
 
 Stop the server manually on other platforms or if its identity cannot be verified, such as older versions started with a relative path and no process record. A stopped server stays stopped. Start it manually in local or LAN mode.
 
-For manual deployment, place `AgentSyncSetup-0.0.11-win-x64.exe` in `artifacts/desktop-0.0.11/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
+For manual deployment, place `AgentSyncSetup-0.0.12-win-x64.exe` in `artifacts/desktop-0.0.12/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
 
 The Windows client protects local MCP credentials with current-user DPAPI. Update clients sharing a credential before its first read migrates it in the private directory. Password changes revoke MCP tokens.
 

@@ -13,6 +13,8 @@ description: Manage AgentSync tasks, attachments and flowcharts in a bound works
 
 `planningRequired=true` 且 `canPlan=true` 是规划阶段。先读取项目规范和任务资料，按 nextAction 在 planningScope 内通过 `resolve_task_paths` 记录路径、文档依据和 sourceIds，再调用 `prepare_task_workspace` 获取当前本机工作目录。仅同步 AIStructure 模式复用用户映射的主项目，不克隆仓库、不创建任务分支或副本；目录未绑定或 ready=false 时停止代码操作，说明需要人员处理的事项。
 
+实际执行前调用 `prepare_task_workspace`。工作区就绪时本机 MCP 自动上报开始。长任务每 4 分钟调用 `report_task_execution`，传本对话的 taskId、contextId 和 action=`heartbeat`。暂停、取消或结束但未创建节点时传 `stop`。新建阶段节点会自动停止上报。继续时重新准备工作区。同一对话改做另一任务时，`select_task` 带上原 contextId。只查看任务时不准备工作区或上报执行。
+
 只修改当前任务 paths 内的文件，保留已有改动。Agent 不直接操作版本库：不执行 Git add/commit/push、P4 edit/reconcile/shelve/submit、SVN add/commit，不自动合并或创建 PR。默认由人员手动提交。仅当前负责人可在任务面板开启 autoSubmit，开启后由本机 create_task_node 先提交并取得回执再上传。失败时复用原节点重试，不自行撤回。
 
 `update_workspace` 更新 AIStructure 资料、本人任务和附件；`update_agent_plugin` 更新当前项目技能。现有 GPT 主项目仍是 Agent 工作目录，AgentSync 资料位于其专属子目录；读取工具返回的 executionDocuments 和 taskDirectory，不猜目录位置。
@@ -28,5 +30,7 @@ Prefer AgentSync MCP for project management. Verify access with `get_identity` a
 For your assigned work, run `resume_task` in each new conversation and before a new stage. Use `select_task` for @name, /name, a short code or a full ID. Resolve duplicates explicitly. Refresh once with `update_workspace` if missing, then stop if unresolved. Keep contextId and taskId separate across conversations.
 
 If planningRequired and canPlan are true, read requirements, document sources and planningScope. Call `resolve_task_paths` with supporting source IDs, then `prepare_task_workspace`. Follow executionDocuments and taskDirectory. In AIStructure-only mode reuse the mapped working tree. Never clone or create a branch there. Stop if not ready, reassigned, deleted or unauthorized. Preserve existing changes and stay inside the assigned paths.
+
+Before doing work, call `prepare_task_workspace`. Local MCP reports a start when ready. During long runs, call `report_task_execution` every four minutes with this conversation's taskId, contextId and action `heartbeat`. Use `stop` on pause, cancellation or exit without a checkpoint. A new checkpoint stops reporting automatically. Prepare again to resume. Pass the old contextId when switching tasks in this conversation. Skip preparation and reporting for read-only requests.
 
 Do not directly run version-control write commands, merge or create pull requests. Only the assignee can enable autoSubmit in the UI. Report stages via the checkpoint skill. Update status only as requested and leave acceptance to reviewers. Use `update_agent_plugin` to refresh project skills.

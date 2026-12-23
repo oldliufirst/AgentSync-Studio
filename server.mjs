@@ -33,7 +33,7 @@ import {recordP4Receipt} from './lib/p4-receipts.mjs';
 import {repositoryFolders} from './lib/repository-folders.mjs';
 import {pluginPackage} from './lib/agent-plugin.mjs';
 import {clientRequirements} from './lib/client-version.mjs';
-import {workDefinition,resolveExecutionPlan,needsExecutionPlan,requireExecutionReady} from './lib/task-execution.mjs';
+import {workDefinition,resolveExecutionPlan,needsExecutionPlan,requireExecutionReady,createTaskExecutions} from './lib/task-execution.mjs';
 import {nodeProtocolVersion,ensureTaskNodeWorkflow,migrateNodeWorkflow,backupNodeWorkflow,assertNodeAvailable,deletedNode,markNodeDeleted,touchTaskNodes,manifestFingerprint,agentNodeReceipt,nodeSyncPayload} from './lib/node-workflow.mjs';
 import {defaultWorkflowPolicy,updateWorkflowPolicy,migrateWorkflowPolicies,backupWorkflowPolicies} from './lib/workflow-policy.mjs';
 import {projectStorageOverview,assertStorageUpload,assertStorageReservation,storageUploadLimit,assertStoredCapacity,assertNodeMetadataCapacity,assertTaskNodeLimit} from './lib/storage-policy.mjs';
@@ -57,7 +57,7 @@ function taskFlowSnapshot(project){
     const nodes=defaultFlowNames.map(([id,name],index)=>({id,name,x:48+index*296,y:64}));
     graph={version:0,nodes,edges:nodes.slice(1).map(({id},i)=>({from:nodes[i].id,to:id}))};
   }
-  const tasks=project.tasks.map(({id,number,title,status,ownerId,flowNode=null})=>({id,number,title,status,ownerId,flowNode}));
+  const tasks=project.tasks.map(({id,number,title,status,ownerId,flowNode=null,aiExecution})=>({id,number,title,status,ownerId,flowNode,aiExecution}));
   return {projectId:project.id,...graph,tasks};
 }
 function inputResourceInfo({id,name,kind,size,sha256,authorId,at}){
@@ -166,7 +166,7 @@ function updateTaskFlow(project,actor,input){
   return graph?.version??0;
 }
 
-export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','studio.sqlite'),uploadDir=join(root,'data','uploads'),maxUploadBytes=512*1024*1024,nodeAutoReport=process.env.AGENTSYNC_NODE_AUTO_REPORT!=='0'}={}) {
+export function createApp({initialPassword,onBootstrap,executionClock,dbPath=join(root,'data','studio.sqlite'),uploadDir=join(root,'data','uploads'),maxUploadBytes=512*1024*1024,nodeAutoReport=process.env.AGENTSYNC_NODE_AUTO_REPORT!=='0'}={}) {
   const clientFiles=clientSources(root),agentPanel=readFileSync(join(root,'client','agent-panel.html'),'utf8'),hookPackage=repositoryHookPackage(root);
   const currentPlugin=pluginPackage(Object.fromEntries(Object.entries(clientFiles).filter(([name])=>name.startsWith('agent-plugin/')).map(([name,bytes])=>[name.slice('agent-plugin/'.length),bytes])));
   if(dbPath!==':memory:') mkdirSync(dirname(dbPath),{recursive:true});
@@ -213,11 +213,13 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
   initializeAccess(state);
   state.defaultPasswordVersion=2;
   let stateRevision;
+  const executions=createTaskExecutions(db,executionClock);
   const mirrorVersions=new Map(),documentCache=new Map();
   const persist=()=>{
     state.mcpTokens=state.mcpTokens.filter(key=>!key.revokedAt);
     for(const project of state.projects){syncProjectAccess(project,state.users);pruneCheckoutHistory(project);}
     db.prepare('INSERT INTO app_state(id,json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json').run(JSON.stringify(state));
+    executions.reconcile(state);
     stateRevision=randomBytes(16).toString('hex');
     if(dbPath===':memory:')return;
     const peopleVersion=digest(JSON.stringify([state.users,state.historicalPeople]));
@@ -250,8 +252,16 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
   const getRuntime=()=>runtimeSnapshot ||= clientRuntimeSnapshot();
   const toolSummary=value=>Array.isArray(value)?value.filter(entry=>entry&&toolNames.includes(entry.tool)).slice(0,toolNames.length).map(entry=>({tool:entry.tool,ready:entry.ready===true,supportsProject:entry.supportsProject===true,reason:typeof entry.reason==='string'?entry.reason.slice(0,500):''})):[];
   const newMcpToken=(user,name='本机 Agent',days=30)=>{if(!Number.isInteger(days)||days<1||days>365)fail('凭证有效期为 1–365 天');const token='asmcp_'+randomBytes(32).toString('hex'),record={id:id(),ownerId:user.id,name:required(name,'凭证名称',80),tokenHash:digest(token),createdAt:now(),expires:Date.now()+days*86400000};state.mcpTokens.push(record);return {token,record};};
-  function mcpUser(req){const token=(req.headers.authorization||'').replace(/^Bearer /,''),key=state.mcpTokens.find(key=>key.tokenHash===digest(token)&&!key.revokedAt&&key.expires>Date.now()),user=key&&state.users.find(user=>user.id===key.ownerId);if(!activeAccount(user))fail('MCP 凭证无效、已撤销或账号不可用',401);return user;}
-  async function mcpCall(user,name,args,origin){
+  function mcpIdentity(req){const token=(req.headers.authorization||'').replace(/^Bearer /,''),key=state.mcpTokens.find(key=>key.tokenHash===digest(token)&&!key.revokedAt&&key.expires>Date.now()),user=key&&state.users.find(user=>user.id===key.ownerId);if(!activeAccount(user))fail('MCP 凭证无效、已撤销或账号不可用',401);return {user,key};}
+  const mcpUser=req=>mcpIdentity(req).user;
+  async function mcpCall(user,name,args,origin,key){
+    if(name==='report_task_execution'){
+      const project=projectFor(user,args.projectId),task=taskFor(project,args.taskId);
+      writable(project,task,user);
+      requireExecutionReady(task);
+      if(!grants(member(project,user.id),task.repositoryId).length)fail('当前账号没有此任务的执行权限',403);
+      return executions.report(project,task,key,args);
+    }
     const connection={transport:'http',localNodes:false,message:'HTTP MCP 无法创建本地节点；请在已拉取的本人账号工作区连接本机项目 MCP。'};
     if(name==='get_identity')return {id:user.id,name:user.name,accountType:accountType(user),capabilities:mcpTools(user).map(tool=>tool.name),humanApprovalRequired:true,nodeProtocolVersion,nodeCapabilities:{autoReport:!!nodeAutoReport,deleteSync:true},approvalPolicy:{nodeReports:nodeAutoReport?'automatic':'human',repository:'human',taskCompletion:'human'},connection};
     if(collaborationToolNames.has(name)){
@@ -330,7 +340,7 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
     if(name==='get_agent_plugin'){if(!member(project,user.id))fail('请先加入项目',403);return {plugin:currentPlugin};}
     if(name==='get_task_flow')return taskFlowSnapshot(project);
     if(name==='list_task_resources')return {resources:taskFor(project,args.taskId).resources.map(inputResourceInfo)};
-    if(name==='list_tasks')return {tasks:project.tasks.map(({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion,editVersion=1,flowNode=null})=>({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion,editVersion,flowNode}))};
+    if(name==='list_tasks')return {tasks:project.tasks.map(({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion,editVersion=1,flowNode=null,aiExecution})=>({id,number,title,ownerId,status,repositoryId,paths,assignmentVersion,editVersion,flowNode,aiExecution}))};
     if(name==='get_task_context'){const task=project.tasks.find(task=>task.id===args.taskId);if(!task)fail('任务不存在',404);const context=focusedTaskContext(project,user,task),{latestSummaries,rules,...bounded}=context;return {account:{id:user.id,accountType:accountType(user)},projectId:project.id,policyVersion:project.policyVersion,task:{...bounded,reports:latestSummaries},rules,repository:context.repository||null,nextAction:context.nextAction};}
     if(name==='get_project_workflow')return {policy:project.workflowPolicy};
     if(name==='get_project_storage'){const storage=projectStorageOverview(projectFor(user,project.id));return {...storage,accounts:project.admin?storage.accounts:storage.accounts.filter(account=>account.accountId===user.id)};}
@@ -349,7 +359,7 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
     let user;try{user=mcpUser(req);}catch(error){json(res,401,{jsonrpc:'2.0',error:{code:-32001,message:error.message}},{'WWW-Authenticate':'Bearer realm="AgentSync MCP"'});return;}
     if(!String(req.headers['content-type']||'').includes('application/json')){json(res,415,{jsonrpc:'2.0',error:{code:-32600,message:'Content-Type must be application/json'}});return;}
     let message;try{let length=0,chunks=[];for await(const chunk of req){length+=chunk.length;if(length>3*1024*1024)throw Error('size');chunks.push(chunk);}message=JSON.parse(Buffer.concat(chunks).toString());}catch{json(res,400,{jsonrpc:'2.0',error:{code:-32700,message:'Parse error'}});return;}
-    const call=async(name,args)=>{try{return await mcpCall(user,name,args,`http://${req.headers.host}`);}catch(error){restorePersistedState();throw error;}},reply=await dispatchMcp(message,{headers:req.headers,tools:()=>mcpTools(user),call,...workspaceEndpoints(call,agentPanel),version:clientVersion});if(reply.body)json(res,reply.status,reply.body);else{res.writeHead(202,{'Cache-Control':'no-store'});res.end();}
+    const call=async(name,args)=>{try{const identity=mcpIdentity(req);return await mcpCall(identity.user,name,args,`http://${req.headers.host}`,identity.key);}catch(error){restorePersistedState();throw error;}},reply=await dispatchMcp(message,{headers:req.headers,tools:()=>mcpTools(user),call,...workspaceEndpoints(call,agentPanel),version:clientVersion});if(reply.body)json(res,reply.status,reply.body);else{res.writeHead(202,{'Cache-Control':'no-store'});res.end();}
   }
   function restorePersistedState(){const snapshot=db.prepare('SELECT json FROM app_state WHERE id=1').get();if(snapshot)state=JSON.parse(snapshot.json);}
   function authenticate(req) {
@@ -391,10 +401,11 @@ export function createApp({initialPassword,onBootstrap,dbPath=join(root,'data','
     return {kind:'project',checkoutId:session.checkoutId,accountId:user.id,username:user.username,accountType:accountType(user),projectId:project.id,projectName:project.name,workflowPolicy:project.workflowPolicy||defaultWorkflowPolicy(),policyVersion:project.policyVersion,checkedAt:now(),p4Settings:selections,repositoryFolders:settings(session.repositoryFolders),repositories,aistructurePaths:member(project,user.id)?.aistructurePaths||[],defaultDirectories:member(project,user.id)?.defaultDirectories||[],tool:session.tool,model:session.model,assignedTasks:project.tasks.filter(task=>!task.deletedAt&&task.ownerId===user.id).map(task=>({id:task.id,title:task.title,status:task.status,repositoryId:task.repositoryId,paths:task.paths,workType:task.workType||'',executionMode:task.executionMode||'manual',planningRequired:needsExecutionPlan(task),assignmentVersion:task.assignmentVersion}))};
   }
   function publicState(user,joinedOnly=false) {
+    const activity=executions.snapshot();
     const projects=state.projects.filter(p=>!p.deletedAt&&(!joinedOnly&&user.globalAdmin||member(p,user.id))).map(p=>({...p,workflowAlerts:projectTaskAlerts(p).filter(alert=>canAdmin(p,user)||alert.ownerId===user.id)}));
     const visibleUsers=new Set(projects.flatMap(p=>[...p.members,...p.formerMembers||[]].map(m=>m.userId)));
     visibleUsers.add(user.id);
-return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTokens.filter(key=>key.ownerId===user.id).map(({tokenHash,...key})=>key),tools:mcpTools(user)},checkouts:state.projects.flatMap(p=>(p.checkouts||[]).filter(copy=>copy.ownerId===user.id).map(copy=>({...copy,projectId:p.id,projectName:p.name,projectCode:p.code,projectDeleted:!!p.deletedAt,projectAccessible:!p.deletedAt&&!!member(p,user.id)}))),historicalPeople:Object.fromEntries(Object.entries(state.historicalPeople||{}).filter(([uid])=>user.globalAdmin||visibleUsers.has(uid))),user:{id:user.id,name:user.name,username:user.username,accountType:accountType(user),globalAdmin:user.globalAdmin},users:state.users.filter(u=>user.globalAdmin||visibleUsers.has(u.id)).map(({passwordHash,...u})=>u),management:user.globalAdmin&&!joinedOnly?managementState(state,user):null,projectManagement:joinedOnly?{projects:projectManagementState(state,user).projects.filter(project=>member(state.projects.find(p=>p.id===project.id),user.id))}:projectManagementState(state,user),projects:projects.map(p=>({...p,permissionRequests:visiblePermissionRequests(p,user),integrationRequests:visibleIntegrationRequests(p,user),readableRepositoryIds:readableRepositories(p,user).map(repository=>repository.id),repositories:canAdmin(p,user)?p.repositories:readableRepositories(p,user),repository:canAdmin(p,user)?p.repository:readableRepositories(p,user)[0]?.url||null,admin:canAdmin(p,user),availableAccounts:canAdmin(p,user)?state.users.filter(account=>activeAccount(account)&&!member(p,account.id)).map(({id,username,name,accountType})=>({id,username,name,accountType})):[],deliveries:visibleDeliveries(p,user).map(delivery=>({...delivery,files:delivery.files.map(({data,...file})=>file)})),resources:p.resources.map(({data,...r})=>r),sharedTools:visibleTools(p,user),invites:p.invites.map(({tokenHash,...i})=>i),agentSessions:p.agentSessions.map(({tokenHash,...s})=>s),projectInvites:undefined,checkoutActions:undefined,checkouts:undefined,projectSessions:undefined,tasks:p.tasks.filter(t=>!t.deletedAt).map(t=>({...t,resources:t.resources.map(({data,...r})=>r)}))}))};
+return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTokens.filter(key=>key.ownerId===user.id).map(({tokenHash,...key})=>key),tools:mcpTools(user)},checkouts:state.projects.flatMap(p=>(p.checkouts||[]).filter(copy=>copy.ownerId===user.id).map(copy=>({...copy,projectId:p.id,projectName:p.name,projectCode:p.code,projectDeleted:!!p.deletedAt,projectAccessible:!p.deletedAt&&!!member(p,user.id)}))),historicalPeople:Object.fromEntries(Object.entries(state.historicalPeople||{}).filter(([uid])=>user.globalAdmin||visibleUsers.has(uid))),user:{id:user.id,name:user.name,username:user.username,accountType:accountType(user),globalAdmin:user.globalAdmin},users:state.users.filter(u=>user.globalAdmin||visibleUsers.has(u.id)).map(({passwordHash,...u})=>u),management:user.globalAdmin&&!joinedOnly?managementState(state,user):null,projectManagement:joinedOnly?{projects:projectManagementState(state,user).projects.filter(project=>member(state.projects.find(p=>p.id===project.id),user.id))}:projectManagementState(state,user),projects:projects.map(p=>({...p,permissionRequests:visiblePermissionRequests(p,user),integrationRequests:visibleIntegrationRequests(p,user),readableRepositoryIds:readableRepositories(p,user).map(repository=>repository.id),repositories:canAdmin(p,user)?p.repositories:readableRepositories(p,user),repository:canAdmin(p,user)?p.repository:readableRepositories(p,user)[0]?.url||null,admin:canAdmin(p,user),availableAccounts:canAdmin(p,user)?state.users.filter(account=>activeAccount(account)&&!member(p,account.id)).map(({id,username,name,accountType})=>({id,username,name,accountType})):[],deliveries:visibleDeliveries(p,user).map(delivery=>({...delivery,files:delivery.files.map(({data,...file})=>file)})),resources:p.resources.map(({data,...r})=>r),sharedTools:visibleTools(p,user),invites:p.invites.map(({tokenHash,...i})=>i),agentSessions:p.agentSessions.map(({tokenHash,...s})=>s),projectInvites:undefined,checkoutActions:undefined,checkouts:undefined,projectSessions:undefined,tasks:p.tasks.filter(t=>!t.deletedAt).map(t=>({...t,aiExecution:activity.get(t.id),resources:t.resources.map(({data,...r})=>r)}))}))};
   }
   async function body(req) {
     let length=0, chunks=[];
@@ -705,7 +716,7 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
       if(req.method==='POST'&&route[1]==='logout') { const key=/(?:^|; )studio_session=([^;]+)/.exec(req.headers.cookie||'')?.[1];sessions.delete(key);json(res,200,{ok:true},{'Set-Cookie':'studio_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0'});return; }
       if(req.method==='GET'&&route[1]==='state') {
         const joined=url.searchParams.get('scope')==='joined';
-        const revision=stateRevision+'-'+user.id+'-'+Number(joined);
+        const revision=stateRevision+'-'+executions.expire()+'-'+user.id+'-'+Number(joined);
         if(url.searchParams.get('since')===revision){json(res,200,{unchanged:true});return;}
         json(res,200,{...publicState(user,joined),revision,flowAssignmentUndo:true,flowNodeCompletion:true,flowEdgeRouting:true});return;
       }

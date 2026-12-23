@@ -2074,5 +2074,15 @@
   "手动布线需提供 1 到 32 个有效的整数坐标": "Manual routing requires 1 to 32 integer coordinates between -10,000,000 and 10,000,000.",
   "线段数量与连线端点方向不匹配": "The segment count does not match the chosen connection sides.",
   "缺少资源 URI": "Resource URI required",
-  "密码长度须为 8–128 位": "Passwords must contain 8–128 characters."
+  "密码长度须为 8–128 位": "Passwords must contain 8–128 characters.",
+  "开始执行时不要传入 executionId": "Omit executionId when starting a run.",
+  "请先将任务恢复为进行中，再上报 AI 执行": "Set the task back to In progress before reporting a new run.",
+  "当前任务的并行执行数已达上限": "This task has reached the concurrent run limit.",
+  "AI 执行记录已失效，请重新开始": "This AI run is no longer valid. Start a new run.",
+  "AI 执行动作无效": "Invalid execution action.",
+  "当前账号没有此任务的执行权限": "You do not have permission to execute this task.",
+  "当前对话没有正在执行的任务，请先开始执行": "Start a run in this conversation first.",
+  "当前对话没有正在执行的任务": "This conversation has no active run.",
+  "后台未返回任务执行标识": "The backend did not return an execution ID.",
+  "请先选择当前任务": "Select a task first."
 }

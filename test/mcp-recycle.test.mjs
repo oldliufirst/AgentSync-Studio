@@ -4,13 +4,16 @@ import {once} from 'node:events';
 import {mkdirSync,mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {after,before,test} from 'node:test';
 import {createApp} from '../server.mjs';
 import {createLocalMcp} from '../lib/local-mcp.mjs';
+import {createTaskExecutions} from '../lib/task-execution.mjs';
 
 const names=['delete_task','list_recycled_tasks','restore_task'];
 const password=randomUUID();
 let app,origin,admin,uploads;
+let executionTime=Date.now();
 
 async function post(path,data,headers={}){
   const response=await fetch(origin+path,{method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
@@ -49,7 +52,7 @@ async function task(scope,title,parentId){
 }
 before(async()=>{
   uploads=mkdtempDisposableSync(join(tmpdir(),'agentsync-mcp-inputs-'));
-  app=createApp({dbPath:':memory:',uploadDir:uploads.path,initialPassword:password});
+  app=createApp({dbPath:':memory:',uploadDir:uploads.path,initialPassword:password,executionClock:()=>executionTime});
   app.server.listen(0,'127.0.0.1');
   await once(app.server,'listening');
   origin='http://127.0.0.1:'+app.server.address().port;
@@ -69,6 +72,127 @@ async function readProject(scope,user=admin){
   const state=await (await fetch(origin+'/api/state',{headers:{cookie:user.cookie}})).json();
   return state.projects.find(p=>p.id===scope.projectId);
 }
+
+test('AI execution changes refresh the flow without changing the task, graph or context fingerprint',async()=>{
+  const scope=await project('RUNNING'),target=await task(scope,'run me');
+  await admin.call('assign_task',{...target,ownerId:'u-admin'});
+  await patchFlow(scope,{node:'login',changes:[{id:target.taskId,expected:null}]});
+  const read=async since=>(await fetch(origin+'/api/state?scope=joined&since='+(since||''),{headers:{cookie:admin.cookie}})).json();
+  const visible=state=>state.projects.find(p=>p.id===scope.projectId).tasks[0];
+  const flow=()=>admin.call('get_task_flow',scope);
+  const original=await flow(),before=await read();
+  const {activeTask,project:p}=await admin.call('resume_task',target);
+  await admin.call('select_task',{...scope,selector:target.taskId});
+  assert.deepEqual(await read(before.revision),{unchanged:true});
+  assert.equal(visible(before).aiExecution,undefined);
+  const versions={assignmentVersion:activeTask.assignmentVersion,policyVersion:p.policyVersion};
+  const report=(action,executionId,expectError=false)=>admin.call('report_task_execution',{...target,...versions,action,executionId},expectError);
+  const {executionId,aiExecution}=await report('start');
+  const current=await read(before.revision);
+  assert.equal(aiExecution.status,'running');
+  assert.deepEqual(visible(current).aiExecution,aiExecution);
+  assert.equal(JSON.stringify(current).includes(executionId),false);
+  assert.deepEqual((await flow()).tasks[0].aiExecution,aiExecution);
+  assert.deepEqual((await admin.call('list_tasks',scope)).tasks[0].aiExecution,aiExecution);
+  assert.equal((await admin.call('resume_task',target)).activeTask.fingerprint,activeTask.fingerprint);
+  executionTime+=30000;
+  await report('heartbeat',executionId);
+  executionTime+=44999;
+  assert.deepEqual(await read(current.revision),{unchanged:true});
+  executionTime++;
+  const lost=await read(current.revision);
+  assert.equal(visible(lost).aiExecution.status,'disconnected');
+  assert.equal(Date.parse(visible(lost).aiExecution.lastHeartbeatAt),executionTime-45000);
+  assert.deepEqual(await read(lost.revision),{unchanged:true});
+  await report('heartbeat',executionId);
+  const resumed=await read(lost.revision);
+  assert.equal(visible(resumed).aiExecution.status,'running');
+  await report('stop',executionId);
+  await report('stop',executionId);
+  await report('heartbeat',executionId,true);
+  const stopped=await read(resumed.revision);
+  assert.equal(visible(stopped).aiExecution.status,'stopped');
+  const {aiExecution:ended,...taskAfter}=visible(stopped);
+  assert.deepEqual(taskAfter,visible(before));
+  assert.equal((await flow()).version,original.version);
+  assert.equal((await flow()).tasks[0].flowNode,'login');
+});
+
+test('only the assignee can report and a stale conversation cannot stop a parallel run',async()=>{
+  const scope=await project('RUNAUTH'),target=await task(scope,'owner');
+  const {id:userId}=await admin.call('create_account',{data:{username:'runner',name:'Runner',password,accountType:'member'}});
+  await admin.call('add_project_member',{...scope,userId,roleIds:['dev']});
+  await admin.call('assign_task',{...target,ownerId:userId});
+  const owner=await login('runner'),second=await login('runner');
+  const {activeTask,project:p}=await owner.call('resume_task',target);
+  const start={...target,assignmentVersion:activeTask.assignmentVersion,policyVersion:p.policyVersion,action:'start'};
+  const report=(args={},error=false,actor=owner)=>actor.call('report_task_execution',{...start,...args},error);
+  const status=async()=>(await readProject(scope)).tasks[0].aiExecution?.status;
+  await report({},true,admin);
+  await report({assignmentVersion:0},true);
+  await report({policyVersion:0},true);
+  await report({action:'heartbeat'},true);
+  await report({executionId:'fake'},true);
+  assert.equal(await status(),undefined);
+  const first=await report(),other=await report({},false,second);
+  await report({action:'stop',executionId:other.executionId},true);
+  await report({action:'stop',executionId:first.executionId});
+  assert.equal(await status(),'running');
+  executionTime++;
+  await report({action:'disconnect',executionId:other.executionId},false,second);
+  assert.equal(await status(),'disconnected');
+  await report({action:'heartbeat',executionId:other.executionId},true,second);
+  const stale=await report();
+  executionTime+=45001;
+  const fresh=await report();
+  await report({action:'heartbeat',executionId:stale.executionId},true);
+  await report({action:'stop',executionId:stale.executionId},true);
+  assert.equal(await status(),'running');
+  await admin.call('set_task_status',{...target,status:'blocked',reason:'waiting'});
+  assert.equal(await status(),'stopped');
+  await report({},true);
+  await admin.call('set_task_status',{...target,status:'active'});
+  await report({action:'heartbeat',executionId:fresh.executionId},true);
+  const latest=await report();
+  await admin.call('assign_task',{...target,ownerId:'u-admin'});
+  assert.equal(await status(),undefined);
+  await report({action:'heartbeat',executionId:latest.executionId},true);
+});
+
+test('a backend restart disconnects unfinished runs and keeps explicit stops',()=>{
+  const db=new DatabaseSync(':memory:');
+  try{
+    const p={id:'project',policyVersion:1},t={id:'task',ownerId:'user',status:'todo',assignmentVersion:1};
+    const key={id:'key',expires:100000},clock=()=>1000;
+    const args={assignmentVersion:1,policyVersion:1};
+    const {executionId}=createTaskExecutions(db,clock).report(p,t,key,{...args,action:'start'});
+    const restarted=createTaskExecutions(db,clock);
+    assert.equal(restarted.snapshot().get(t.id).status,'disconnected');
+    restarted.report(p,t,key,{...args,executionId,action:'heartbeat'});
+    assert.equal(restarted.snapshot().get(t.id).status,'running');
+    restarted.report(p,t,key,{...args,executionId,action:'stop'});
+    assert.equal(createTaskExecutions(db,clock).snapshot().get(t.id).status,'stopped');
+  }finally{db.close();}
+});
+
+test('revocation disconnects a run immediately and recycling removes it permanently',async()=>{
+  const scope=await project('RUNREVOKE'),target=await task(scope,'revoke');
+  await admin.call('assign_task',{...target,ownerId:'u-admin'});
+  const {activeTask,project:p}=await admin.call('resume_task',target);
+  const {body:{id,token}}=await post('/api/mcp/tokens',{}, {cookie:admin.cookie});
+  const agent=client(message=>post('/mcp',message,{Authorization:'Bearer '+token}));
+  const start={...target,assignmentVersion:activeTask.assignmentVersion,policyVersion:p.policyVersion,action:'start'};
+  const status=async()=>(await admin.call('get_task_flow',scope)).tasks[0]?.aiExecution?.status;
+  await agent.call('report_task_execution',start);
+  assert.equal(await status(),'running');
+  const response=await fetch(origin+'/api/mcp/tokens/'+id,{method:'DELETE',headers:{cookie:admin.cookie}});
+  assert.ok(response.ok);
+  assert.equal(await status(),'disconnected');
+  await admin.call('report_task_execution',start);
+  await admin.call('delete_task',{...target,confirm:'revoke'});
+  await admin.call('restore_task',target);
+  assert.equal(await status(),undefined);
+});
 
 test('flow assignments move atomically and reject stale or foreign tasks',async()=>{
   const scope=await project('FLOW');

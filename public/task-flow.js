@@ -1,3 +1,26 @@
+// AI activity is reported independently of the task's review and acceptance status.
+const aiExecutionView=(()=>{
+ const labels={running:uiText('AI 执行中'),disconnected:uiText('AI 已断开'),stopped:uiText('AI 已停止')};
+ function badge(status,hint,count=''){
+  return `<span class="ai-status ai-${status}"${hint?' title="'+esc(hint)+'"':''}>${labels[status]}${count}</span>`;
+ }
+ function task(t){
+  const execution=t?.aiExecution;
+  if(!execution||!Object.hasOwn(labels,execution.status))return '';
+  const {status,startedAt,lastHeartbeatAt,endedAt}=execution;
+  const [label,time]=status==='running'?[uiText('开始执行'),startedAt]:
+   status==='disconnected'?[uiText('最后上报'),lastHeartbeatAt]:[uiText('停止时间'),endedAt];
+  return badge(status,time?label+' · '+date(time):'');
+ }
+ function summary(tasks){
+  return Object.keys(labels).map(status=>{
+   const matches=tasks.filter(t=>t.aiExecution?.status===status);
+   return matches.length?badge(status,matches.map(t=>t.title).join('\n'),' '+matches.length):'';
+  }).join('');
+ }
+ return {task,summary};
+})();
+
 // The initial path uses the original IDs so existing task assignments remain valid.
 const taskFlowView=(()=>{
  const WIDTH=224, GAP=72, TOP=64, MIN_OPEN_HEIGHT=224;
@@ -86,7 +109,7 @@ const taskFlowView=(()=>{
  const stageElement=id=>$('.gf-map [data-stage="'+CSS.escape(id)+'"]');
  function taskRow(p,t){
   return `<div class="gf-row" draggable="${p.admin}" data-task="${esc(t.id)}">
-   <button data-action="detail" data-id="${esc(t.id)}" title="${esc(code(p,t)+' · '+t.title)}"><span class="gf-status ${esc(t.status)}">${states[t.status]}</span>${esc(t.title)}</button>
+   <button data-action="detail" data-id="${esc(t.id)}" title="${esc(code(p,t)+' · '+t.title)}"><span class="gf-status ${esc(t.status)}">${states[t.status]} ${aiExecutionView.task(t)}</span>${esc(t.title)}</button>
    ${p.admin?`<button data-action="flow-remove" data-id="${esc(t.id)}" title="${uiText('解除关联')}" aria-label="${uiText('解除关联')} ${esc(t.title)}">×</button>`:''}</div>`;
  }
  function nodeCard(p,node,tasks){
@@ -94,12 +117,14 @@ const taskFlowView=(()=>{
   const toggle=folded?uiText('展开'):uiText('收起');
   const done=tasks.filter(t=>t.status==='done').length;
   const status=node.completed?' · '+uiText('已完成'):'';
+  const summary=folded?aiExecutionView.summary(tasks):'';
   return `<section class="gf-node${node.completed?' gf-completed':''}" data-stage="${key}">
     <div class="gf-head">
      <div class="gf-title" role="button" tabindex="0" aria-pressed="false" aria-label="${name+status}" title="${name+status}">${node.completed?icon('check'):p.admin?'<i></i>':''}<strong>${name}</strong></div>
      <button class="gf-toggle" data-action="flow-toggle" data-id="${key}" aria-expanded="${!folded}" aria-label="${toggle} · ${name} · ${done}/${tasks.length}" title="${uiText('已完成 / 总数，点击收起或展开任务')}">${done}/${tasks.length} <b>${toggle}</b></button>
      ${p.admin?`<button class="gf-menu" data-action="flow-menu" data-id="${key}" aria-label="${name} · ${uiText('节点操作')}" title="${uiText('节点操作')}">•••</button>`:''}
     </div>
+    ${summary?`<div class="gf-ai-summary">${summary}</div>`:''}
     ${folded?'':`<div class="gf-list"><div class="gf-rows">${tasks.map(t=>taskRow(p,t)).join('')||`<div class="gf-empty">${uiText('暂无任务')}</div>`}</div>${p.admin?btn('＋ '+uiText('指定任务'),'flow-add',key,'gf-add'):''}</div>`}
     ${Object.keys(sides).map(side=>p.admin?
      `<button class="gf-port" data-side="${side}" title="${sideNames[side]} · ${uiText('拖到其他节点连线，拖到空白处新建分支')}" aria-label="${uiText('连接节点')} · ${sideNames[side]}">+</button>`:
@@ -111,18 +136,23 @@ const taskFlowView=(()=>{
   const motion=motionEnabled();
   const allFolded=g.nodes.every(n=>foldedNodes(p).has(n.id));
   const completedNodes=new Set(g.nodes.filter(n=>n.completed).map(n=>n.id));
-  const activeNodes=new Set();
+  const activeNodes=new Set(),runningNodes=new Set(),pausedNodes=new Set(),unlinked=[];
   for(const task of p.tasks){
-   groups.get(task.flowNode)?.push(task);
-   if(task.status==='active')activeNodes.add(task.flowNode);
+   const node=task.flowNode,status=task.aiExecution?.status;
+   if(!groups.has(node)){unlinked.push(task);continue;}
+   groups.get(node).push(task);
+   if(status==='running')runningNodes.add(node);
+   else if(status==='stopped'||status==='disconnected')pausedNodes.add(node);
+   else if(task.status==='active')activeNodes.add(node);
   }
+  const unlinkedLabel=uiText('未关联节点的任务')+' · '+unlinked.length;
   return `<div class="gf-bar">
     ${p.admin?btn(icon('plus')+uiText('新增节点'),'flow-new','','primary sm'):''}
     ${p.admin?`<button type="button" class="btn sm" data-action="flow-undo" title="Ctrl+Z" aria-keyshortcuts="Control+Z" ${historyFor(p).steps.length?'':'disabled'}>↶ ${uiText('撤销')}</button>`:''}
     ${p.admin&&g.nodes.length?`<button type="button" class="btn sm gf-complete" data-action="flow-complete-selected" disabled>${icon('check')}<span>${uiText('标记完成')}</span></button>`:''}
     ${g.nodes.length?btn(allFolded?uiText('全部展开'):uiText('全部收起'),'flow-toggle-all',allFolded?'expand':'collapse','sm'):''}
     <button type="button" class="btn sm gf-motion" data-action="flow-motion" aria-pressed="${motion}">${uiText('流向动画')}</button>
-    <span>${uiText('未关联节点的任务')} · ${p.tasks.filter(t=>!groups.has(t.flowNode)).length}</span>
+    ${unlinked.length?btn(unlinkedLabel+aiExecutionView.summary(unlinked),'flow-unlinked','','sm gf-unlinked'):`<span>${unlinkedLabel}</span>`}
     <span class="gf-help" aria-live="polite">${p.admin?uiText('拖动线段调整位置')+' · ':''}${uiText('左键框选 · 右键平移 · Ctrl 点击多选')}</span>
     <div class="gf-tools">
      ${btn('−','flow-zoom','out','sm quiet')}${btn('100%','flow-zoom','reset','sm quiet gf-percent')}${btn('＋','flow-zoom','in','sm quiet')}
@@ -135,11 +165,12 @@ const taskFlowView=(()=>{
       <defs><marker id="gf-arrow" markerWidth="11" markerHeight="10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L11,5 L0,10 L2,5 Z" fill="#3456cf"/></marker></defs>
       ${g.edges.map(({from,to},i)=>{
        const finished=completedNodes.has(from)&&completedNodes.has(to);
-       const active=!finished&&activeNodes.has(to);
+       const active=!finished&&(runningNodes.has(to)||activeNodes.has(to));
+       const flowing=!finished&&(active||!pausedNodes.has(to));
        return `<g class="gf-edge" data-from="${esc(from)}" data-to="${esc(to)}"${active?' data-active':''} ${p.admin?`data-action="flow-line" data-id="${i}"`:''}>
-        <title>${esc(label(g,from))} → ${esc(label(g,to))}${active?' · '+states.active:''}${p.admin?' · '+uiText('拖动线段调整位置，点击编辑连线'):''}</title>
+        <title>${esc(label(g,from))} → ${esc(label(g,to))}${active?' · '+(runningNodes.has(to)?uiText('AI 执行中'):states.active):''}${p.admin?' · '+uiText('拖动线段调整位置，点击编辑连线'):''}</title>
         <path class="gf-line"/>
-        ${finished?'':'<path class="gf-pulse"/>'}
+        ${flowing?'<path class="gf-pulse"/>':''}
         ${active?'<path class="gf-stream"/>':''}
         <path class="gf-hit" marker-end="url(#gf-arrow)"/></g>`;
       }).join('')}
@@ -411,6 +442,11 @@ const taskFlowView=(()=>{
   if(saving||interaction)return;
   const p=project(),node=graph(p).nodes.find(n=>n.id===id);
   $('.gf-popup:popover-open')?.hidePopover();
+  if(name==='flow-unlinked'){
+   const ids=new Set(graph(p).nodes.map(n=>n.id));
+   const tasks=p.tasks.filter(t=>!ids.has(t.flowNode));
+   return openModal(uiText('未关联节点的任务'),esc(p.name),`<div class="modal-body table-wrap">${taskTable(p,tasks)}</div>`,'',true);
+  }
   if(name==='flow-motion'){
    const button=$('.gf-motion'),enabled=button.getAttribute('aria-pressed')!=='true';
    button.setAttribute('aria-pressed',String(enabled));
