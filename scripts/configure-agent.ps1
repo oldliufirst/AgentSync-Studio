@@ -11,6 +11,10 @@ if ([IO.Path]::GetExtension($studioExecutable) -ne '.exe') { $Mode='terminal' }
 $studioConfig = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 if (-not $studioConfig.adapters) { $studioConfig | Add-Member -NotePropertyName adapters -NotePropertyValue ([pscustomobject]@{}) }
 $studioAdapter = [pscustomobject]@{kind=$Mode;executable=$studioExecutable;args=@();openArgs=@();supportsProject=($Mode -eq 'terminal')}
+if ($Tool -eq 'DeepSeek Harness' -and $Mode -eq 'gui' -and [IO.Path]::GetFileName($studioExecutable) -eq 'DeepSeek Harness.exe') {
+    $studioAdapter.kind = 'deepseek-desktop'
+    $studioAdapter.supportsProject = $true
+}
 $studioConfig.adapters | Add-Member -NotePropertyName $Tool -NotePropertyValue $studioAdapter -Force
 [IO.File]::WriteAllText($ConfigPath,($studioConfig | ConvertTo-Json -Depth 12),[Text.UTF8Encoding]::new($false))
 Write-Output 'configured'

@@ -34,4 +34,36 @@ foreach ($studioTool in @(@{name='Claude Code';command='claude'},@{name='Codex';
     }
     if ($studioExecutable) { $studioResult += @{tool=$studioTool.name;kind='terminal';executable=$studioExecutable;args=@();openArgs=@();supportsProject=$true} }
 }
+# The Harness desktop installer allows custom locations and does not require dsh on PATH.
+function Get-StudioHarnessCandidates {
+    $uninstall = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+    foreach ($key in Get-ChildItem -LiteralPath "HKCU:\$uninstall","HKLM:\$uninstall",'HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
+        if ($key.GetValue('DisplayName') -ne 'DeepSeek Harness') { continue }
+        $folder = $key.GetValue('InstallLocation')
+        if ($folder) { [IO.Path]::Combine($folder, 'DeepSeek Harness.exe') }
+        $icon = $key.GetValue('DisplayIcon')
+        if ($icon) { ($icon -replace ',\s*-?\d+$','').Trim('"') }
+    }
+    foreach ($process in Get-Process -Name 'DeepSeek Harness') { $process.Path }
+    foreach ($menu in 'Programs','CommonPrograms') {
+        $shortcut = Join-Path ([Environment]::GetFolderPath($menu)) 'DeepSeek Harness.lnk'
+        if (Test-Path -LiteralPath $shortcut -PathType Leaf) {
+            (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
+        }
+    }
+    foreach ($programs in @((Join-Path $env:LOCALAPPDATA 'Programs'),$env:ProgramFiles,${env:ProgramFiles(x86)})) {
+        if ($programs) {
+            Join-Path $programs 'DeepSeekHarness\DeepSeek Harness.exe'
+            Join-Path $programs 'DeepSeek Harness\DeepSeek Harness.exe'
+        }
+    }
+}
+foreach ($candidate in Get-StudioHarnessCandidates) {
+    if ($candidate -notmatch '^[a-z]:\\(?:.*\\)?DeepSeek Harness\.exe$') { continue }
+    $desktop = Get-Item -LiteralPath $candidate
+    if ($desktop -and !$desktop.PSIsContainer -and $desktop.VersionInfo.ProductName -eq 'DeepSeek Harness') {
+        $studioResult += @{tool='DeepSeek Harness';kind='deepseek-desktop';executable=$desktop.FullName;args=@();openArgs=@();supportsProject=$true}
+        break
+    }
+}
 ConvertTo-Json -InputObject @($studioResult) -Depth 6 -Compress

@@ -6,13 +6,13 @@
 
 [Quick start](#quick-start) · [Team upgrades](#team-upgrades) · [Using and troubleshooting MCP](#using-and-troubleshooting-mcp) · [MIT license](LICENSE)
 
-## [v0.0.13 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.13)
+## [v0.0.14 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.14)
 
-[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.13/AgentSyncSetup-0.0.13-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.13/AgentSync-Backend-0.0.13.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.13/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.13/SHA256SUMS.txt)
+[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/AgentSyncSetup-0.0.14-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/AgentSync-Backend-0.0.14.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/SHA256SUMS.txt)
 
-- Fixed an issue that left the desktop app stuck on a checkpoint image. Clicking a thumbnail now opens a preview over the task details.
-- Click **Close**, press Esc or click outside the preview to return to the same checkpoint and scroll position. You can also close the preview if the image fails to load.
-- Update the backend first, then install the desktop update from **Settings and updates → Online update**. The desktop app includes the preview fix.
+- The Windows client now detects **DeepSeek Harness**, including installations registered in custom folders.
+- Select DeepSeek Harness in **Connect project** to configure MCP for the project and optionally open the project folder in Harness.
+- Existing teams should update the backend and Windows client, then run **Connect project** once for each project they want to use in Harness.
 
 ## Quick start
 
@@ -23,7 +23,7 @@ The same installer and backend support English and Simplified Chinese. For an ex
 Install **Node.js 24 or later** on the server. Download the installer, backend ZIP and checksums above. Run these commands in the download folder and compare the hash for each filename. Extract the ZIP into a writable directory. You can skip `npm install`.
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.13.zip','AgentSyncSetup-0.0.13-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.14.zip','AgentSyncSetup-0.0.14-win-x64.exe'
 Get-Content -LiteralPath 'SHA256SUMS.txt'
 ~~~
 
@@ -49,6 +49,12 @@ When a new database is initialized, the terminal shows the **admin** password on
 1. Run the Windows x64 installer and open `AgentSync.exe`. The client connects to localhost by default. On other computers, choose **Change server** at sign-in and enter the team URL from the server terminal.
 2. Platform administrators enter the admin console. Project administrators and members enter the workspace. A running backend can serve multiple clients.
 3. Use **Connect project** to choose the project, working folder and a signed-in agent. Reopen the agent in the bound folder. See the [plugin guide](docs/Plugin-guide.en.md).
+
+### Connect DeepSeek Harness
+
+1. In the Windows client, open **Connect project** and select **DeepSeek Harness** under **Agent Tools**. If AgentSync cannot find the app, go to **Settings and updates → Tools and updates**, choose **Configure Program** next to DeepSeek Harness and select `DeepSeek Harness.exe`.
+2. Confirm the project and folder. Leave the option to open the agent after setup enabled. Start a new Harness session in the bound folder and run the [read-only check](#using-and-troubleshooting-mcp). The project’s MCP tools load only within that folder.
+3. If the project or its tools are missing after the first setup or a reload, quit Harness completely and restart it. In the workspace list, open the **Agent Working directory** shown on the setup completion screen and start a new session.
 
 ### Language
 
@@ -148,10 +154,10 @@ Clients check the connected server for updates. The administrator decides when t
 ./Update-Server.ps1 -Check
 
 # Install the specified version and restart a running Windows backend if needed
-./Update-Server.ps1 -Version 0.0.13
+./Update-Server.ps1 -Version 0.0.14
 ~~~
 
-Omit `-Version 0.0.13` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
+Omit `-Version 0.0.14` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
 
 A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
 
@@ -159,7 +165,7 @@ On Windows the updater verifies the listener, project path and running version. 
 
 Stop the server manually on other platforms or if its identity cannot be verified, such as older versions started with a relative path and no process record. A stopped server stays stopped. Start it manually in local or LAN mode.
 
-For manual deployment, place `AgentSyncSetup-0.0.13-win-x64.exe` in `artifacts/desktop-0.0.13/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
+For manual deployment, place `AgentSyncSetup-0.0.14-win-x64.exe` in `artifacts/desktop-0.0.14/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
 
 The Windows client protects local MCP credentials with current-user DPAPI. Update clients sharing a credential before its first read migrates it in the private directory. Password changes revoke MCP tokens.
 

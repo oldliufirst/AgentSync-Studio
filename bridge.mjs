@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { contains } from './lib/domain.mjs';
 import { isPrivateAddress } from './lib/network.mjs';
 import {syncWorkspace} from './lib/workspace-sync.mjs';
-import {startLocalReview,configureLocalMcp,configureAgentPlugin,startClientUninstall,inspectLocalProject} from './lib/client-actions.mjs';
+import {startLocalReview,configureLocalMcp,configureAgentPlugin,startClientUninstall,inspectLocalProject,resolveAccountRoot} from './lib/client-actions.mjs';
 import {pluginEnabled} from './lib/agent-plugin.mjs';
 import {createCheckpoint} from './lib/checkpoints.mjs';
 import {syncP4Workspace,prepareP4TaskWorkspace,listP4Streams} from './lib/p4.mjs';
@@ -154,7 +154,13 @@ async function main(){
         else if(pending.action.kind==='mcp')result=configureLocalMcp(origin,pending);
         else if(pending.action.kind==='plugin'){
           result=configureAgentPlugin(origin,pending);
-          if(pending.action.openAgent||!pending.action.updateOnly&&pending.action.openAgent!==false)try{const launch=await launchAgent(launcherConfig,{manifest:{kind:'project',tool:pending.action.tool},accountRoot:result.pluginInfo.agentDirectory,promptFile:''},result.pluginInfo.agentDirectory);result.message+=' '+launch.message;}catch(error){result.message+=' 插件已写入，但工具未打开：'+error.message;}result.message=result.message.slice(0,2000);
+          if(pending.action.openAgent||!pending.action.updateOnly&&pending.action.openAgent!==false)try{
+            const {tool}=pending.action,directory=result.pluginInfo.agentDirectory;
+            const accountRoot=tool==='DeepSeek Harness'?resolveAccountRoot(pending.action).accountRoot:directory;
+            const launch=await launchAgent(launcherConfig,{manifest:{kind:'project',tool},accountRoot,promptFile:''},directory);
+            result.message+=' '+launch.message;
+          }catch(error){result.message+=' 插件已写入，但工具未打开：'+error.message;}
+          result.message=result.message.slice(0,2000);
         }
         else if(pending.action.kind==='sync')result=await syncLocalWorkspace(origin,pending);
         else if(pending.action.kind==='configure'){

@@ -6,13 +6,13 @@
 
 [快速开始](#快速开始) · [团队升级](#团队升级) · [MCP 使用与排查](#mcp-使用与排查) · [MIT 许可](LICENSE)
 
-## [v0.0.13 发布说明](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.13)
+## [v0.0.14 发布说明](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.14)
 
-[Windows x64 安装包](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.13/AgentSyncSetup-0.0.13-win-x64.exe) · [后端 ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.13/AgentSync-Backend-0.0.13.zip) · [更新脚本](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.13/Update-Server.ps1) · [SHA-256 校验值](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.13/SHA256SUMS.txt)
+[Windows x64 安装包](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/AgentSyncSetup-0.0.14-win-x64.exe) · [后端 ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/AgentSync-Backend-0.0.14.zip) · [更新脚本](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/Update-Server.ps1) · [SHA-256 校验值](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/SHA256SUMS.txt)
 
-- 修复了在桌面端打开节点图片后无法返回工作台的问题。点击缩略图即可在任务详情上方查看大图。
-- 点击「关闭」、按 Esc 或点击预览外的背景，即可回到原来的节点和滚动位置。图片加载失败时也能关闭预览。
-- 请先升级后端，再到客户端「设置与更新 → 在线更新」安装新版。图片预览随桌面端更新。
+- Windows 客户端现在可以自动识别 **DeepSeek Harness**，也能从 Windows 安装记录中找到自定义安装路径。
+- 在「一键项目接入」中选择 DeepSeek Harness，AgentSync 会自动配置项目 MCP，并按你的选择打开项目目录。
+- 已有团队请先升级后端和 Windows 客户端，再用「一键项目接入」把所需项目接入 Harness。
 
 ## 快速开始
 
@@ -23,7 +23,7 @@ Windows 客户端和后端都支持简体中文和英文。已有团队请先看
 在服务器上安装 **Node.js 24 或以上版本**。下载上方安装包、后端 ZIP 和校验文件。在下载目录运行以下命令，逐项比对文件名和 SHA-256，再将 ZIP 完整解压到可写目录。无需运行 `npm install`。
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.13.zip','AgentSyncSetup-0.0.13-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.14.zip','AgentSyncSetup-0.0.14-win-x64.exe'
 Get-Content -LiteralPath 'SHA256SUMS.txt'
 ~~~
 
@@ -49,6 +49,12 @@ Invoke-RestMethod http://127.0.0.1:4310/api/health
 1. 运行 Windows x64 安装包，打开 `AgentSync.exe`。客户端默认连接本机，其他电脑在登录页选择「更换服务器」，填写终端显示的团队地址。
 2. 平台管理员登录后进入管理后台，项目管理员和成员进入项目工作台。已有后台无需重复启动。
 3. 点击「一键项目接入」，选择项目、日常工作目录和已登录的 Agent。在绑定目录重新打开 Agent。详见[插件指南](docs/AgentSync插件使用指南.html)。
+
+### 接入 DeepSeek Harness
+
+1. 在 Windows 客户端的「一键项目接入」中，将「Agent 工具」设为 **DeepSeek Harness**。若提示「需要配置」，在「设置与更新 → 工具与更新」中点击对应的「配置程序」，选择 `DeepSeek Harness.exe`。
+2. 确认项目和目录，保留「更多选项 → 完成后打开 Agent」的勾选。接入后，在绑定目录中新建 Harness 会话，按[只读示例](#mcp-使用与排查)验证连接。项目 MCP 仅在绑定目录内加载。
+3. 如果首次接入或重载后没有打开项目或看不到工具，请完全退出并重启 Harness，在工作区列表中打开接入完成页显示的「Agent 工作目录」，再新建会话。
 
 ### 切换语言
 
@@ -148,17 +154,17 @@ Codex 通过工作区 `.codex/config.toml` 启动客户端自带的 Node，插�
 ./Update-Server.ps1 -Check
 
 # 更新到指定版本，按需重启运行中的 Windows 后端
-./Update-Server.ps1 -Version 0.0.13
+./Update-Server.ps1 -Version 0.0.14
 ~~~
 
-省略 `-Version 0.0.13` 可升级到最新正式版，自定义端口时加 `-Port 端口号`。脚本默认检查 4310，拒绝降级。较早的内部预览版可能版本号更高，请在独立目录验证。原版 0.0.4 ZIP 用户需先停服，用修订版后端包覆盖程序文件，保留 `data` 和 `artifacts`，以支持平滑停止。
+省略 `-Version 0.0.14` 可升级到最新正式版，自定义端口时加 `-Port 端口号`。脚本默认检查 4310，拒绝降级。较早的内部预览版可能版本号更高，请在独立目录验证。原版 0.0.4 ZIP 用户需先停服，用修订版后端包覆盖程序文件，保留 `data` 和 `artifacts`，以支持平滑停止。
 
 - Git 源码部署要求工作区干净，按官方版本标签快进。解压包部署会先在 `artifacts/server-update-*/previous` 备份即将覆盖的文件。两种方式都保留 `data`。
 - 脚本校验 GitHub 正式版附件的 SHA256，将同版本 Windows 安装包放到服务端。版本已一致时也能补齐缺失的安装包。
 - Windows 下，脚本会核对当前目录、监听进程和运行版本。文件更新成功或进程仍在运行旧版时，会按原来的本机或局域网模式在后台重启，并校验服务版本和客户端安装包。重复执行不会重启已同步的服务。重启会短暂中断连接，请在维护窗口操作。进程号和日志位于 `data/deployment`。
 - 如果旧版以相对路径启动且没有进程记录，或无法核实服务身份，请先手动停服。非 Windows 系统也请先停服。原先未运行的服务不会自动启动，请按原方式执行 `node server.mjs` 或 `node scripts/serve-team.mjs 局域网IPv4地址`。
 
-手动部署时，将 `AgentSyncSetup-0.0.13-win-x64.exe` 放到后端的 `artifacts/desktop-0.0.13/` 下。通过 `/api/client/desktop-release` 查看安装包版本和摘要，通过 `/api/client/desktop-download` 下载安装包。缺少安装包时，其他业务 API 仍可使用。
+手动部署时，将 `AgentSyncSetup-0.0.14-win-x64.exe` 放到后端的 `artifacts/desktop-0.0.14/` 下。通过 `/api/client/desktop-release` 查看安装包版本和摘要，通过 `/api/client/desktop-download` 下载安装包。缺少安装包时，其他业务 API 仍可使用。
 
 Windows 本机 MCP 凭据由当前 Windows 用户的 DPAPI 保护。默认私有目录的旧凭据在新版首次读取时迁移。请先更新共用同一凭据的客户端，再重新加载 MCP。修改密码会撤销原 MCP 令牌。
 
