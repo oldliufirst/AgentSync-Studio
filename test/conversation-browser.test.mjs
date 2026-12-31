@@ -44,7 +44,7 @@ test('desktop selection reads only titles and uploads selected personal or owned
  await assert.rejects(otherSession.request('/api/projects/'+projectId+'/tasks/'+taskId+'/conversations/forged','POST',{conversationId:'forged',agent:'Codex',title:'Forged',offset:0,messages:[{id:'forged',role:'user',kind:'message',content:'No'}],assignmentVersion:1}));
  session.user=otherSession.user;session.cookie=otherSession.cookie;assert.equal((await browser['conversation-browser-options']()).checkouts.length,0);await assert.rejects(browser['upload-local-conversation'](input),/本机项目/);
  await session.login({serverUrl:origin,username:'admin',password});await assert.rejects(browser['upload-local-conversation'](input),/先读取/);
- const copy=options.checkouts[0],file=join(copy.directory,'.agentsync','project.json'),binding=readFileSync(file,'utf8');writeFileSync(file,JSON.stringify({...JSON.parse(binding),origin:'http://127.0.0.1:1'}));assert.equal((await browser['conversation-browser-options']()).checkouts.length,0);
+ const file=join(session.connected.accountRoot,'.agentsync','project.json'),binding=readFileSync(file,'utf8');writeFileSync(file,JSON.stringify({...JSON.parse(binding),origin:'http://127.0.0.1:1'}));assert.equal((await browser['conversation-browser-options']()).checkouts.length,0);
 });
 
 test('MCP panel embeds the same browser without external scripts and desktop exposes a clickable entry',async()=>{

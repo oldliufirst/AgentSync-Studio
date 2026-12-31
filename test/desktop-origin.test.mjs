@@ -85,7 +85,8 @@ test('structure sync reuses an existing checkout root and never registers a nest
  session.check=async()=>({connected:true});
  const result=await session.connect(input);
  assert.deepEqual(registered,[workspace]);
- assert.equal(result.agentDirectory,join(workspace,'accounts','u'));
+ assert.equal(result.agentDirectory,workspace);
+ assert.equal(read(file).agentEntry,'project-root');
  assert.equal(read(file).workspace,workspace);
  assert.ok(!read(file).structureOnly);
  assert.ok(!existsSync(join(workspace,'.agentsync-projects')));

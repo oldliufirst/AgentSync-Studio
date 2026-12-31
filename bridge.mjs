@@ -12,6 +12,7 @@ import { isPrivateAddress } from './lib/network.mjs';
 import {syncWorkspace} from './lib/workspace-sync.mjs';
 import {startLocalReview,configureLocalMcp,configureAgentPlugin,startClientUninstall,inspectLocalProject,resolveAccountRoot} from './lib/client-actions.mjs';
 import {pluginEnabled} from './lib/agent-plugin.mjs';
+import {agentWorkingDirectory} from './lib/agent-entry.mjs';
 import {createCheckpoint} from './lib/checkpoints.mjs';
 import {syncP4Workspace,prepareP4TaskWorkspace,listP4Streams} from './lib/p4.mjs';
 import {repairGlobalAgentSync} from './lib/mcp-scope.mjs';
@@ -113,11 +114,12 @@ async function pullProject(link,workspace,token,launcherConfig){
   const accountRoot=join(resolve(workspace),'accounts',manifest.accountId);assertNoLinks(accountRoot);mkdirSync(accountRoot,{recursive:true});
   const privateRoot=join(accountRoot,'.agentsync');assertNoLinks(privateRoot);mkdirSync(privateRoot,{recursive:true});
   const sessionFile=join(privateRoot,'project.json'),promptFile=join(privateRoot,'project-prompt.md');assertNoLinks(sessionFile);assertNoLinks(promptFile);
-  const session={origin:link.origin,workspace:resolve(workspace),accountRoot,token:result.token,manifest,promptFile};
+  const previous=existsSync(sessionFile)?JSON.parse(readFileSync(sessionFile,'utf8')):null;
+  const session={origin:link.origin,workspace:resolve(workspace),accountRoot,token:result.token,manifest,promptFile,...(previous?.agentEntry==='project-root'?{agentEntry:'project-root',agentDirectory:resolve(workspace)}:{})};
   writeFileSync(sessionFile,JSON.stringify(session,null,2),{mode:0o600});rememberCheckout(session);await syncDocuments(session,result);
   writeFileSync(promptFile,`# ${manifest.projectName}\n\n账号：${manifest.username}\n模型：${manifest.model}（由负责人在工具中选择）\n\n先阅读 ${join(workspace,'AIStructure','PROJECT_RULES.md')} 与 policy.json。\n当前账号任务：\n${manifest.assignedTasks.map(task=>`- ${task.title}：${task.paths.join(', ')} (${task.status})`).join('\n')||'暂无任务，等待项目管理员分配。'}\n\n项目拉取会话仅用于同步资料，不授予其他人的任务执行权限。新分配或交接来的任务可在任务看板点击“更新工作区任务”；执行前通过项目助手确认最新权限。\n`,{mode:0o600});
     if(!options['docs-only'])for(const repository of manifest.repositories)await checkout({...session,manifest:{...manifest,repositoryId:repository.id,repository:repository.url,vcs:repository.vcs,branch:repository.branch}});
-    const launch=launcherConfig?await launchAgent(launcherConfig,session,pluginEnabled(accountRoot)?accountRoot:resolve(workspace)):{status:'ready',message:'账号专属资料与项目已准备完成'};
+    const launch=launcherConfig?await launchAgent(launcherConfig,session,pluginEnabled(accountRoot)?agentWorkingDirectory(accountRoot):resolve(workspace)):{status:'ready',message:'账号专属资料与项目已准备完成'};
     await request(session.origin,'project-startup',launch,session.token);
   console.log(`项目已拉取到：${resolve(workspace)}\n账号专属 AIStructure：${join(accountRoot,'AIStructure')}\n当前任务：${manifest.assignedTasks.length} 个\n项目会话：${sessionFile}`);
   }catch(error){await request(link.origin,'project-startup',{status:'blocked',message:error.message},result.token).catch(()=>{});throw error;}

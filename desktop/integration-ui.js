@@ -65,7 +65,7 @@ async function desktopPlan(){
  const result=await desktopRpc('plan',desktopSetupInput(false)),form=document.querySelector('[data-desktop-form=setup]');if(!form)return;
  if(result.agentDirectory)form.elements.workspace.value=result.agentDirectory;
  for(const repository of result.repositories||[]){const row=[...form.querySelectorAll('[data-repository]')].find(row=>row.dataset.repository===repository.id);if(!row)continue;row.querySelector('[data-repository-path]').value=repository.path;for(const key of ['user','client'])if(row.querySelector('[data-p4-'+key+']'))row.querySelector('[data-p4-'+key+']').value=repository[key]||'';}
- desktopProgress(uiText('目录已核对，点击“一键接入 / 更新并安装”继续。'));
+ desktopProgress(uiText('Agent 工作目录：')+(result.agentDirectory||result.workspace)+ '\n'+uiText('目录已核对，点击“一键接入 / 更新并安装”继续。'));
 }
 async function desktopSettings(tab=1){
  desktopDialog(uiText('设置与更新'),uiText('管理当前电脑的 Agent 工具、连接和桌面版本。'),`<div class="modal-body"><div class="tabs desktop-tabs"><button class="btn ${tab===1?'primary':''}" data-desktop-action="maintenance">${icon('tool')}${uiText("工具与更新")}</button><button class="btn ${tab===0?'primary':''}" data-desktop-action="connections">${icon('shield')}${uiText("连接凭证")}</button><button class="btn" data-desktop-action="server">${uiText("更换服务器")}</button></div><div data-desktop-settings><p class="muted" role="status">${uiText("正在加载…")}</p></div></div>`, '',true);

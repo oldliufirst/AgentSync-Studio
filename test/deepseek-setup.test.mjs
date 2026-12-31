@@ -58,7 +58,7 @@ test('desktop setup installs Harness and checks MCP without opening a workspace 
   assert.equal(result.agentDirectory,workspace);
   assert.equal(session.connected.agentDirectory,workspace);
   assert.equal(result.accountRoot,join(workspace,'accounts',result.accountId));
-  assert.ok(!existsSync(join(workspace,'.mcp.json')));
+  assert.ok(existsSync(join(workspace,'.mcp.json')));
   assert.ok(!existsSync(join(workspace,'.agentsync-projects')));
   checkBinding(result);
   const reopened=await session.setup({projectId,workspace,tool,mode:'bind',structureOnly:true,openAgent:false});
