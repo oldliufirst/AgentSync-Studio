@@ -2,10 +2,10 @@ document.addEventListener('click',async event=>{
  if(!event.target.closest('[data-conversation-browser]'))return;
  const text=(zh,en)=>typeof studioLanguage!=='undefined'&&studioLanguage==='en'?en:zh;
  const dialog=document.createElement('dialog');dialog.className='conversation-browser-dialog';
- dialog.innerHTML=`<div class="conversation-browser-top"><strong>${text('Agent 插件 · 本机对话','Agent plugins · Local conversations')}</strong><button type="button" data-close aria-label="${text('关闭','Close')}">×</button></div><p data-loading role="status">${text('正在读取已接入项目…','Loading connected projects…')}</p><label data-copy-label hidden>${text('本机项目','Local project')}<select data-copy></select></label><div data-browser></div>`;
+ dialog.innerHTML=`<div class="conversation-browser-top"><strong>${text('我的对话 · 本机对话','My conversations · Local conversations')}</strong><button type="button" data-close aria-label="${text('关闭','Close')}">×</button></div><p data-loading role="status">${text('正在读取已接入项目…','Loading connected projects…')}</p><label data-copy-label hidden>${text('本机项目','Local project')}<select data-copy></select></label><div data-browser></div>`;
  document.body.append(dialog);dialog.showModal();
  let browser=null,closed=false;
- const close=()=>{if(browser?.busy)return;closed=true;browser?.dispose();dialog.close();dialog.remove();};
+ const close=()=>{if(browser?.busy)return;closed=true;browser?.dispose();dialog.close();dialog.remove();const library=document.querySelector('#personal-conversations');if(library&&typeof loadPersonalConversations==='function')loadPersonalConversations(library);};
  dialog.querySelector('[data-close]').onclick=close;dialog.addEventListener('cancel',event=>{event.preventDefault();close();});
  try{
   const result=await desktopRpc('conversation-browser-options');if(closed)return;

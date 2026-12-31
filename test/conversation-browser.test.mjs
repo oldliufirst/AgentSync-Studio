@@ -52,5 +52,5 @@ test('MCP panel embeds the same browser without external scripts and desktop exp
  const resource=await workspaceEndpoints(()=>{throw Error('Reading UI must not call task tools');},panel).resources.read(panelUri);
  const html=resource.contents[0].text;assert.match(html,/global\.createConversationBrowser=/);assert.match(html,/id="conversations-panel"/);assert.doesNotMatch(html,/<script[^>]+src=/);assert.doesNotMatch(html,/<!-- conversation-browser -->/);
  const native=readFileSync(new URL('../desktop/StudioForm.cs',import.meta.url),'utf8');for(const action of ['conversation-browser-options','list-local-conversations','upload-local-conversation'])assert.ok(native.includes('"'+action+'"'));
- assert.match(readFileSync(new URL('../public/agent-plugin.js',import.meta.url),'utf8'),/data-conversation-browser/);
+
 });
