@@ -31,6 +31,13 @@ test('native imports serialize retries, retain continued sessions and fork chang
  const [first,second]=await Promise.all([importTaskConversation(input,options),importTaskConversation(input,options)]);assert.equal(imports,1);assert.equal(first.sessionId,second.sessionId);assert.equal(second.reused,true);
  messages.push({id:'new',role:'assistant',kind:'message',content:'新增回复'});const third=await importTaskConversation(input,options);assert.notEqual(third.sessionId,first.sessionId);assert.equal(imports,2);
 });
+test('moving an imported conversation between agents keeps just one title suffix',async t=>{
+ const {input}=fixture(t);
+ const request={...input,target:'ChatGPT',readPage:async p=>({...await input.readPage(p),title:'标题 · AgentSync · AgentSync'})};
+ const restored=await importTaskConversation(request);
+ assert.equal(restored.title,'标题 · AgentSync');
+ assert.equal((await importTaskConversation(request)).reused,true);
+});
 test('Claude session preserves message chain, visible text and title; retries never replace continued data',async t=>{
  const {temp,input,messages}=fixture(t),claudeHome=join(temp.path,'claude');
  const result=await importTaskConversation({...input,target:'Claude Code'},{claudeHome});
@@ -50,6 +57,20 @@ test('Harness imports through persistence, verifies readback and attaches withou
  stored.get(input.id).seed.push({type:'continued'});await importHarnessHistory(ctx,input);assert.equal(created,1);assert.equal(stored.get(input.id).seed.at(-1).type,'continued');
  await assert.rejects(importHarnessHistory(ctx,{...input,messages:[{role:'user',content:'different'}]}),/mismatch/);
  assert.ok(harnessImportEvents(input).some(e=>e.type==='turn/end'));assert.ok(!harnessImportEvents(input).some(e=>/tool|request\//.test(e.type)));
+});
+test('Harness caches titles after flushing newly seeded histories and leaves retries untouched',async()=>{
+ const input={id:randomUUID(),directory:resolve('test'),createdAt:'2025-01-01T00:00:00Z',title:'项目标题',messages:[{role:'user',content:'question'}]};
+ const calls=[],data={header:{cwd:input.directory},snapshotEvents:()=>harnessImportEvents(input),flush:async()=>calls.push('flush'),close:async()=>calls.push('close')};
+ const services={
+  sessionPersistence:{stat:async()=>calls.includes('flush')},
+  sessionData:{create:async()=>data,open:async()=>data},
+  sessions:{prepare:(history,options)=>{assert.equal(history,data);assert.equal(options.mode,'create');calls.push('prepare');return {title:history.snapshotEvents().at(-1).data.title};}},
+  sessionProjectionCache:{write:async session=>calls.push(session.title)}
+ };
+ const ctx={get:name=>services[name],workspaceRegistry:{create:async()=>({attachSession:async()=>calls.push('attach')})}};
+ await importHarnessHistory(ctx,input);
+ await importHarnessHistory(ctx,input);
+ assert.deepEqual(calls,['prepare','flush',input.title,'close','close','attach','close','attach']);
 });
 test('installed Codex imports, lists and reads every message through official API in an isolated home',{skip:!process.env.AGENTSYNC_TEST_CODEX},async t=>{
  const {temp,input,messages}=fixture(t);const result=await importTaskConversation(input,{codex:{codexHome:join(temp.path,'codex')}});assert.equal(result.status,'verified');assert.equal(result.sourceCount,messages.length);assert.ok(result.sessionId);assert.equal((await importTaskConversation(input,{codex:{codexHome:join(temp.path,'codex')}})).sessionId,result.sessionId);

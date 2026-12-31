@@ -6,13 +6,13 @@
 
 [Quick start](#quick-start) · [Team upgrades](#team-upgrades) · [Using and troubleshooting MCP](#using-and-troubleshooting-mcp) · [MIT license](LICENSE)
 
-## [v0.0.23 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.23)
+## [v0.0.24 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.24)
 
-[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.23/AgentSyncSetup-0.0.23-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.23/AgentSync-Backend-0.0.23.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.23/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.23/SHA256SUMS.txt)
+[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.24/AgentSyncSetup-0.0.24-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.24/AgentSync-Backend-0.0.24.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.24/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.24/SHA256SUMS.txt)
 
-- Project conversation groups start collapsed. Click a project heading to expand or collapse it while keeping its name and conversation count visible.
-- Collapsing preserves selections; returning to the list preserves expansion within the current page. Keyboard navigation and narrow windows are supported.
-- Project grouping, batch restore, unfinished-item retry and DeepSeek local history reading remain available.
+- Restore Codex conversations to DeepSeek Harness and vice versa through My Conversations. Past tool calls and results appear as text.
+- DeepSeek local history supports title search. New restores cache titles in project history and keep a single AgentSync suffix across transfers.
+- After upgrading, refresh local conversations for DeepSeek Harness once, then fully quit and reopen Harness to load the updated plugin.
 
 ## Quick start
 
@@ -23,7 +23,7 @@ The same installer and backend support English and Simplified Chinese. For an ex
 Install **Node.js 24 or later** on the server. Download the installer, backend ZIP and checksums above. Run these commands in the download folder and compare the hash for each filename. Extract the ZIP into a writable directory. You can skip `npm install`.
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.23.zip','AgentSyncSetup-0.0.23-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.24.zip','AgentSyncSetup-0.0.24-win-x64.exe'
 Get-Content -LiteralPath 'SHA256SUMS.txt'
 ~~~
 
@@ -168,10 +168,10 @@ Clients check the connected server for updates. The administrator decides when t
 ./Update-Server.ps1 -Check
 
 # Install the specified version and restart a running Windows backend if needed
-./Update-Server.ps1 -Version 0.0.23
+./Update-Server.ps1 -Version 0.0.24
 ~~~
 
-Omit `-Version 0.0.23` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
+Omit `-Version 0.0.24` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
 
 A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
 
@@ -179,7 +179,7 @@ On Windows the updater verifies the listener, project path and running version. 
 
 Stop the server manually on other platforms or if its identity cannot be verified, such as older versions started with a relative path and no process record. A stopped server stays stopped. Start it manually in local or LAN mode.
 
-For manual deployment, place `AgentSyncSetup-0.0.23-win-x64.exe` in `artifacts/desktop-0.0.23/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
+For manual deployment, place `AgentSyncSetup-0.0.24-win-x64.exe` in `artifacts/desktop-0.0.24/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
 
 The Windows client protects local MCP credentials with current-user DPAPI. Update clients sharing a credential before its first read migrates it in the private directory. Password changes revoke MCP tokens.
 

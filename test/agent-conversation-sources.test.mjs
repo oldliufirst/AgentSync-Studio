@@ -53,6 +53,11 @@ test('Harness uses session metadata and read-only persistence, preserving visibl
  events.push({seq:events.length,time:2,type:'assistant/message',data:{message:{content:[{type:'reasoning',text:'private'},{type:'text',text:'Visible update'},{type:'tool-call',id:'c',name:'shell',arguments:'history only'}]}}},{seq:events.length+1,time:3,type:'tool/call',data:{callId:'c',name:'shell',arguments:'history only'}},{seq:events.length+2,time:4,type:'tool/result',data:{message:{toolCallId:'c',content:[{type:'text',text:'Original output'}]}}});
  let opened=0,closed=0;const header={id,cwd:directory,createdAt:1},services={sessionQuery:{listSessions:async()=>[{header}]},sessionProjections:{getProjectionsFromCache:()=>({values:{title:{title:'Selected title'}}})},sessionData:{open:async(sid,options)=>{opened++;assert.equal(sid,id);assert.equal(options.mode,'read');return {header,snapshotEvents:()=>events,close:async()=>{closed++;}};}}},ctx={get:key=>services[key]};
  const list=await queryHarnessHistory(ctx,{operation:'list',directory,query:'Selected'});assert.equal(list.conversations[0].title,'Selected title');assert.equal(opened,0);
+ services.sessionProjections.getProjectionsFromCache=()=>({values:{title:'Selected title'}});
+ assert.deepEqual(await queryHarnessHistory(ctx,{operation:'list',directory,query:'selected'}),list);
+ services.sessionProjections.getProjectionsFromCache=()=>({values:{title:null}});
+ assert.equal((await queryHarnessHistory(ctx,{operation:'list',directory})).conversations[0].title,id);
+ assert.equal(opened,0);
  const accountRoot=join(directory,'accounts','u');mkdirSync(accountRoot,{recursive:true});
  const sources=createAgentConversationSources({accountRoot,agentDirectory:directory,providers:{'DeepSeek Harness':{list:async()=>({items:list.conversations}),read:async selected=>({cwd:directory,messages:[original('one',selected.id)]})}}});
  const selected=await sources.list({agent:'DeepSeek Harness'});assert.equal(selected.conversations.length,1);assert.equal(selected.conversations[0].sessionId,id);assert.equal((await sources.read(selected.conversations[0].selectionId)).messages[0].content,id);
