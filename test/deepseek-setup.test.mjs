@@ -23,11 +23,11 @@ function fixture(t){
   return join(temp.path,'项目 A');
 }
 
-function checkBinding({accountRoot,workspace,projectId,accountId},directory=accountRoot){
+function checkBinding({accountRoot,workspace,projectId,accountId},directory=workspace){
   const profile=join(process.env.DSH_HOME,'profiles','desktop');
   const root=join(profile,'agentsync-studio-dsh');
   assert.match(readFileSync(join(profile,'cordis.patch.yml'),'utf8'),/agentsync-studio-dsh/);
-  assert.equal(existsSync(join(root,'open.json')),false);
+  assert.equal(existsSync(join(root,'open-v2.json')),false);
   const records=readdirSync(root).filter(name=>/^[a-f0-9]{64}\.json$/.test(name));
   assert.equal(records.length,1);
   const binding=JSON.parse(readFileSync(join(root,records[0]),'utf8'));
@@ -55,7 +55,17 @@ test('desktop setup installs Harness and checks MCP without opening a workspace 
   assert.equal(result.agent.status,'not-requested');
   assert.equal(result.connected,true);
   assert.equal(result.pluginInstalled,true);
+  assert.equal(result.agentDirectory,workspace);
+  assert.equal(session.connected.agentDirectory,workspace);
+  assert.equal(result.accountRoot,join(workspace,'accounts',result.accountId));
+  assert.ok(!existsSync(join(workspace,'.mcp.json')));
+  assert.ok(!existsSync(join(workspace,'.agentsync-projects')));
   checkBinding(result);
+  const reopened=await session.setup({projectId,workspace,tool,mode:'bind',structureOnly:true,openAgent:false});
+  assert.equal(reopened.agentDirectory,workspace);
+  assert.equal(reopened.accountRoot,result.accountRoot);
+  assert.ok(!existsSync(join(workspace,'.agentsync-projects')));
+  checkBinding(reopened);
 });
 
 test('web plugin installation binds a mapped Harness project to its main directory and private MCP',t=>{

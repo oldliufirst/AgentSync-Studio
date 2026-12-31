@@ -7,6 +7,7 @@ import {clientVersion} from '../lib/client-version.mjs';
 
 const root=fileURLToPath(new URL('..',import.meta.url));
 const files={};
+for(const name of ['lib/conversation-records.mjs','lib/local-conversations.mjs','lib/task-conversations.mjs','lib/conversation-import.mjs','lib/codex-conversation-import.mjs','lib/conversation-package.mjs','lib/account-conversations.mjs','lib/dsh/conversation-import.mjs','docs/conversation-sync.md','lib/desktop-conversations.mjs','lib/agent-conversation-sources.mjs','lib/dsh/conversation-source.mjs'])files[name]=readFileSync(join(root,name));
 files['scripts/data-backup.mjs']=readFileSync(join(root,'scripts/data-backup.mjs'));
 files['Update-Server.ps1']=readFileSync(join(root,'Update-Server.ps1'));
 const tracked=execFileSync('git',['ls-files','-z','--','lib','agent-plugin','client','scripts/*.ps1','scripts/repository-*.mjs','scripts/serve-team.mjs'],{cwd:root,encoding:'utf8'}).split('\0').filter(Boolean);

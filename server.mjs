@@ -39,6 +39,8 @@ import {defaultWorkflowPolicy,updateWorkflowPolicy,migrateWorkflowPolicies,backu
 import {projectStorageOverview,assertStorageUpload,assertStorageReservation,storageUploadLimit,assertStoredCapacity,assertNodeMetadataCapacity,assertTaskNodeLimit} from './lib/storage-policy.mjs';
 import {projectTaskAlerts,recordTaskTransition,recordTaskRework} from './lib/task-alerts.mjs';
 import {queryTaskContext,buildTaskSummary} from './lib/task-context.mjs';
+import {createTaskConversations} from './lib/task-conversations.mjs';
+import {createAccountConversations} from './lib/account-conversations.mjs';
 import {summaryMarkdown} from './lib/node-summary.mjs';
 import {createRepositoryHookKey,listRepositoryHookKeys,revokeRepositoryHookKey,authenticateRepositoryHook,receiveRepositoryEvent,processRepositoryEvent,retryRepositoryEvent,reconcileRepositoryEvents,listRepositoryEvents} from './lib/repository-events.mjs';
 import {collaborationToolNames,collaborationCall,visiblePermissionRequests,visibleIntegrationRequests,reviewPermissionRequest} from './lib/workflow-collaboration.mjs';
@@ -214,12 +216,16 @@ export function createApp({initialPassword,onBootstrap,executionClock,dbPath=joi
   state.defaultPasswordVersion=2;
   let stateRevision;
   const executions=createTaskExecutions(db,executionClock);
+  const conversations=createTaskConversations(db);
+  const personalConversations=createAccountConversations(db);
   const mirrorVersions=new Map(),documentCache=new Map();
   const persist=()=>{
     state.mcpTokens=state.mcpTokens.filter(key=>!key.revokedAt);
     for(const project of state.projects){syncProjectAccess(project,state.users);pruneCheckoutHistory(project);}
     db.prepare('INSERT INTO app_state(id,json) VALUES(1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json').run(JSON.stringify(state));
     executions.reconcile(state);
+    conversations.reconcile(state);
+    personalConversations.reconcile(state);
     stateRevision=randomBytes(16).toString('hex');
     if(dbPath===':memory:')return;
     const peopleVersion=digest(JSON.stringify([state.users,state.historicalPeople]));
@@ -255,12 +261,18 @@ export function createApp({initialPassword,onBootstrap,executionClock,dbPath=joi
   function mcpIdentity(req){const token=(req.headers.authorization||'').replace(/^Bearer /,''),key=state.mcpTokens.find(key=>key.tokenHash===digest(token)&&!key.revokedAt&&key.expires>Date.now()),user=key&&state.users.find(user=>user.id===key.ownerId);if(!activeAccount(user))fail('MCP 凭证无效、已撤销或账号不可用',401);return {user,key};}
   const mcpUser=req=>mcpIdentity(req).user;
   async function mcpCall(user,name,args,origin,key){
+    if(['append_my_conversation','list_my_conversations','get_my_conversation','delete_my_conversation'].includes(name))return personalConversations[{append_my_conversation:'append',list_my_conversations:'list',get_my_conversation:'get',delete_my_conversation:'remove'}[name]](user,args);
     if(name==='report_task_execution'){
       const project=projectFor(user,args.projectId),task=taskFor(project,args.taskId);
       writable(project,task,user);
       requireExecutionReady(task);
       if(!grants(member(project,user.id),task.repositoryId).length)fail('当前账号没有此任务的执行权限',403);
       return executions.report(project,task,key,args);
+    }
+    if(['append_task_conversation','list_task_conversations','get_task_conversation','delete_task_conversation'].includes(name)){
+      const project=projectFor(user,args.projectId),task=taskFor(project,args.taskId);
+      if(name==='append_task_conversation')writable(project,task,user);
+      return conversations[{append_task_conversation:'append',list_task_conversations:'list',get_task_conversation:'get',delete_task_conversation:'remove'}[name]](project,task,user,args);
     }
     const connection={transport:'http',localNodes:false,message:'HTTP MCP 无法创建本地节点；请在已拉取的本人账号工作区连接本机项目 MCP。'};
     if(name==='get_identity')return {id:user.id,name:user.name,accountType:accountType(user),capabilities:mcpTools(user).map(tool=>tool.name),humanApprovalRequired:true,nodeProtocolVersion,nodeCapabilities:{autoReport:!!nodeAutoReport,deleteSync:true},approvalPolicy:{nodeReports:nodeAutoReport?'automatic':'human',repository:'human',taskCompletion:'human'},connection};
@@ -333,7 +345,7 @@ export function createApp({initialPassword,onBootstrap,executionClock,dbPath=joi
       const overview={...workspaceOverview(selected,user),resources:projectResourceEntries(selected),resourceIndex:'AIStructure/resources/index.md',connection};let task;
       if(name==='select_task'){const found=resolveTask(selected,user.id,args.selector);if(found.selectionRequired)return {...overview,...found};task=found.task;}
       if(name==='resume_task'&&args.taskId){task=selected.tasks.find(task=>task.id===args.taskId&&task.ownerId===user.id);if(!task)fail('任务已删除、重新分配或没有执行权限，请重新选择任务',403);}
-      if(task){overview.activeTask=focusedTaskContext(selected,user,task);overview.nextAction=overview.activeTask.nextAction;}
+      if(task){overview.activeTask=focusedTaskContext(selected,user,task);overview.nextAction=overview.activeTask.nextAction;overview.conversationHistory=conversations.resume(selected,task,user);}
       return overview;
     }
     if(!project)fail('项目不存在或没有权限',404);
@@ -636,6 +648,21 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         persist();json(res,200,{ok:true,ids:prepared.map(node=>node.id)});return;
       }
       const user=authenticate(req);
+      if(route[1]==='conversations'){
+        const options={offset:Number(url.searchParams.get('offset')||0),limit:Number(url.searchParams.get('limit')||20),...(url.searchParams.has('through')?{through:Number(url.searchParams.get('through'))}:{}),query:url.searchParams.get('query')||''};
+        if(req.method==='GET'&&route.length===2){json(res,200,personalConversations.list(user,options));return;}
+        if(req.method==='GET'&&route.length===3){json(res,200,personalConversations.get(user,{...options,conversationId:route[2]}));return;}
+        if(req.method==='GET'&&route.length===4&&route[3]==='export'){
+          const bundle=personalConversations.export(user,route[2]);res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="agentsync-conversation-'+route[2]+'.json"','Cache-Control':'no-store'});res.end(JSON.stringify(bundle));return;
+        }
+        if(req.method==='POST'&&route[2]==='upload'&&route.length===3){
+          const chunks=[];let length=0;for await(const chunk of req){length+=chunk.length;if(length>256*1024*1024)fail('会话文件不能超过 256 MiB',413);chunks.push(chunk);}
+          const result=personalConversations.upload(authenticate(req),Buffer.concat(chunks).toString('utf8'),url.searchParams.get('format'),url.searchParams.get('title')||undefined);json(res,200,result);return;
+        }
+        if(req.method==='POST'&&route.length===3){json(res,200,personalConversations.append(user,{...input,conversationId:route[2]}));return;}
+        if(req.method==='DELETE'&&route.length===3){json(res,200,personalConversations.remove(user,{...input,conversationId:route[2]}));return;}
+        fail('个人对话接口不存在',404);
+      }
       if(route[1]==='mcp'){
         if(req.method==='POST'&&route[2]==='tokens'){if(state.mcpTokens.filter(key=>key.ownerId===user.id&&!key.revokedAt&&key.expires>Date.now()).length>=50)fail('有效凭证过多，请先撤销旧凭证',409);const created=newMcpToken(user,input.name,input.days??30);persist();json(res,201,{id:created.record.id,token:created.token,expires:created.record.expires});return;}
         if(req.method==='DELETE'&&route[2]==='tokens'){const key=state.mcpTokens.find(key=>key.id===route[3]&&key.ownerId===user.id);if(!key)fail('凭证不存在',404);state.mcpTokens=state.mcpTokens.filter(record=>record!==key);persist();json(res,200,{ok:true});return;}
@@ -1050,6 +1077,13 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         persist();const cleanup=cleanFiles({blobs,mirrors});json(res,200,{ok:true,count:removed.length,cleanup});return;
       }
       const t=taskFor(p,route[4]);
+      if(route[5]==='conversations'&&req.method==='DELETE'&&route.length===7){json(res,200,conversations.remove(p,t,user,{...input,conversationId:route[6]}));return;}
+      if(route[5]==='conversations'&&req.method==='GET'){
+        if(route[7]==='export'&&route.length===8){const bundle=conversations.export(p,t,user,route[6]);res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="agentsync-conversation-'+route[6]+'.json"','Cache-Control':'no-store'});res.end(JSON.stringify(bundle));return;}
+        const options={};for(const key of ['offset','limit','through'])if(url.searchParams.has(key))options[key]=Number(url.searchParams.get(key));
+        if(url.searchParams.has('query'))options.query=url.searchParams.get('query');
+        json(res,200,route[6]?conversations.get(p,t,user,{...options,conversationId:route[6]}):conversations.list(p,t,user,options));return;
+      }
       if(req.method==='POST'&&route[5]==='nodes'&&route[7]==='revert'&&route.length===9){
         if(route[8]==='authorize'){const plan=prepareNodeReversal(p,t,user,route[6],input,admin);persist();json(res,200,plan);return;}
         if(route[8]==='complete'){const job=completeNodeReversal(p,t,user,route[6],input,admin);event(p,user.id,job.status==='submitted'?'节点版本撤回':'节点版本撤回失败',t.title+' · '+job.nodeId+' · '+(job.receipt?.revision||job.error||''),t.id);persist();json(res,200,{job});return;}

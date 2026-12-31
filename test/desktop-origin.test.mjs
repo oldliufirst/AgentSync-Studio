@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempDisposableSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
+import {existsSync,mkdtempDisposableSync,mkdirSync,writeFileSync,readFileSync} from 'node:fs';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {installAgentPlugin,updateProjectMcp} from '../lib/agent-plugin.mjs';
 import {DesktopSession} from '../lib/desktop-onboarding.mjs';
-import {rememberCheckout} from '../lib/local-checkouts.mjs';
+import {localCheckouts,rememberCheckout} from '../lib/local-checkouts.mjs';
 
 const old='http://192.168.1.2:4310',origin='http://192.168.1.3:4310';
 const read=file=>JSON.parse(readFileSync(file,'utf8'));
@@ -65,6 +65,48 @@ test('changing the server migrates only registered copies on the old server and 
  for(let i=0;i<2;i++)await session.attach({serverUrl:origin,cookie:'studio_session='+'a'.repeat(64)});
  assert.deepEqual(calls,[a.workspace]);
  assert.equal(read(b.file).refreshMcp,true);
+});
+
+test('structure sync reuses an existing checkout root and never registers a nested copy',async t=>{
+ const {copy,session}=fixture(t),{file,workspace,manifest}=copy('p',origin);
+ const input={workspace,projectId:'p',mode:'bind',structureOnly:true};
+ const repo={id:'r',name:'client',vcs:'git',url:'https://example.com/client.git',branch:'main'};
+ manifest.repositories=[repo];
+ session.projects=async()=>({user:{id:'u'},projects:[{id:'p',repositories:[repo]}]});
+ const plan=await session.plan(input,false);
+ assert.equal(plan.workspace,workspace);
+ assert.deepEqual(plan.plans,[]);
+ const registered=[];
+ session.request=async(path,method,body)=>{
+  if(path==='/api/bridge/project-redeem')registered.push(body.localPath);
+  return {body:{token:'new',manifest}};
+ };
+ session.issueMcp=async()=>{};
+ session.check=async()=>({connected:true});
+ const result=await session.connect(input);
+ assert.deepEqual(registered,[workspace]);
+ assert.equal(result.agentDirectory,join(workspace,'accounts','u'));
+ assert.equal(read(file).workspace,workspace);
+ assert.ok(!read(file).structureOnly);
+ assert.ok(!existsSync(join(workspace,'.agentsync-projects')));
+ assert.deepEqual(localCheckouts().map(copy=>copy.workspace),[workspace]);
+});
+
+test('structure sync rejects conflicting roots and preserves real standalone mappings',async t=>{
+ const {copy,session}=fixture(t),{workspace,file,manifest}=copy('p',origin);
+ const input={workspace,projectId:'p',mode:'bind',structureOnly:true};
+ await assert.rejects(session.plan({...input,workspace:copy('another',origin).workspace}),/其他项目/);
+ write(file,{...read(file),manifest:{...manifest,accountId:'other'}});
+ await assert.rejects(session.plan(input),/绑定不一致/);
+ const main=join(dirname(workspace),'existing'),mapped=join(main,'.agentsync-projects','p');
+ mkdirSync(main);
+ assert.equal((await session.plan({...input,workspace:main})).workspace,mapped);
+ write(join(mapped,'.agentsync','project.json'),{projectId:'p'});
+ write(join(mapped,'accounts','u','.agentsync','project.json'),{manifest,origin,structureOnly:true,agentDirectory:main,workspace:mapped});
+ write(join(main,'.agentsync-projects','active.json'),{projectId:'p',accountId:'u',workspace:mapped});
+ const prior=await session.plan({...input,workspace:mapped});
+ assert.equal(prior.workspace,mapped);
+ assert.equal(prior.agentDirectory,main);
 });
 
 test('bind accepts a changed address only after identity checks and renews the session on redemption',async t=>{

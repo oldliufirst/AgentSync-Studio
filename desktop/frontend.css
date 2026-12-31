@@ -5,3 +5,4 @@ html,body{min-width:0;overflow-x:hidden}body{margin:0}.main,.workspace,.panel,.r
 @media(max-width:760px){.desktop-steps{gap:12px;flex-wrap:wrap}.desktop-dialog .form-grid{grid-template-columns:minmax(0,1fr)}.desktop-version{align-items:flex-start;flex-direction:column}.desktop-tool{padding:14px}.desktop-tool .tag{display:inline-flex;margin-top:6px}.desktop-dialog .modal-footer{flex-wrap:wrap}.desktop-server{flex-wrap:wrap}}
 [data-desktop-action="settings"]{position:relative}
 .desktop-update-dot{position:absolute;top:3px;right:3px;width:7px;height:7px;border-radius:50%;background:#e6293f;pointer-events:none}
+.desktop-conversation [hidden]{display:none}.desktop-conversation legend{font-weight:600;padding:0 6px}.desktop-conversation .local-folder-control{margin:12px 0}

@@ -4,6 +4,7 @@ const studioLanguage = (() => {
   return /^zh/i.test(choice) ? 'zh-CN' : 'en';
 })();
 document.documentElement.lang = studioLanguage;
+Object.assign(studioEnglish,{'我的对话':'My conversations','个人聊天与可见过程，跨 Agent、跨电脑恢复。':'Save personal conversations and visible progress; restore with your account'});
 const uiText = label => studioLanguage === 'en' ? studioEnglish[label] ?? label : label;
 const languageSwitch = () => '<button type="button" class="btn sm language-switch" lang="' +
   (studioLanguage === 'en' ? 'zh-CN' : 'en') + '">' + (studioLanguage === 'en' ? '简体中文' : 'English') + '</button>';

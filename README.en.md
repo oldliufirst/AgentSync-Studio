@@ -6,13 +6,13 @@
 
 [Quick start](#quick-start) · [Team upgrades](#team-upgrades) · [Using and troubleshooting MCP](#using-and-troubleshooting-mcp) · [MIT license](LICENSE)
 
-## [v0.0.14 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.14)
+## [v0.0.15 release notes](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.15)
 
-[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/AgentSyncSetup-0.0.14-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/AgentSync-Backend-0.0.14.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.14/SHA256SUMS.txt)
+[Windows x64 installer](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.15/AgentSyncSetup-0.0.15-win-x64.exe) · [Backend ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.15/AgentSync-Backend-0.0.15.zip) · [Update script](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.15/Update-Server.ps1) · [SHA-256 checksums](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.15/SHA256SUMS.txt)
 
-- The Windows client now detects **DeepSeek Harness**, including installations registered in custom folders.
-- Select DeepSeek Harness in **Connect project** to configure MCP for the project and optionally open the project folder in Harness.
-- Existing teams should update the backend and Windows client, then run **Connect project** once for each project they want to use in Harness.
+- Separate personal and task conversation libraries support selected uploads, visible execution records, individual deletion, export and recovery on another computer.
+- Project setup can sync or restore conversations. Codex, Claude Code and DeepSeek Harness support native history import; other supported tools receive recovery packages.
+- Ask your Agent to list local conversations by title and upload your selection. Update project plugins and reload MCP after upgrading.
 
 ## Quick start
 
@@ -23,7 +23,7 @@ The same installer and backend support English and Simplified Chinese. For an ex
 Install **Node.js 24 or later** on the server. Download the installer, backend ZIP and checksums above. Run these commands in the download folder and compare the hash for each filename. Extract the ZIP into a writable directory. You can skip `npm install`.
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.14.zip','AgentSyncSetup-0.0.14-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.15.zip','AgentSyncSetup-0.0.15-win-x64.exe'
 Get-Content -LiteralPath 'SHA256SUMS.txt'
 ~~~
 
@@ -80,6 +80,20 @@ Create a task called “Rendering performance” with a frame rate target and pe
 > @DEMO-001 Continue the rendering work. Check the last test results, identify the cause of the frame rate drop and record the change and verification results.
 
 You can also type `@Rendering performance`. Use the short ID shown below the task title if two tasks have the same name. Recording progress does not commit code by default.
+
+### Sync chat history
+
+Name the conversation in a connected agent to list candidates and upload the selected session without typing a file path. `list_agent_conversations` and `upload_agent_conversation` support local Codex, Claude Code and Harness records, with separate personal and task destinations. They save the current persisted visible snapshot. Other agents explicitly report when their own history-read interface or an export is required.
+
+**My conversations** is a private account library with no required task. Upload explicitly selected Codex, Claude Code or generic Agent transcripts, or an AgentSync recovery package. Read messages, visible progress updates and tool calls/results; other accounts cannot read them through the personal-library API.
+
+**Connect project** also offers conversation sync and restoration: upload a selected file into your personal library or assigned task, restore saved history, or restore a recovery package. The default does not process conversations. Results report the actual history operation and continuation entry, without requiring manual MCP calls.
+
+Sign in to the same backend on another computer to restore, or export a complete recovery package and choose a new working directory on the destination. Connected agents can use `sync_my_conversation`, `import_my_conversation` and `import_conversation_file` without selecting a task. Restoration preserves tool history as text and does not replay commands or recover running processes.
+
+Bind an explicitly selected Codex, Claude Code or generic Agent JSONL transcript to a task. The local MCP syncs new visible messages while running and retries after reconnecting. A new conversation or agent can use `resume_task` to read recent messages and page through the complete stored history. The task's **Chat history** tab supports viewing and JSONL export. See the [setup and supported formats](docs/conversation-sync.md).
+
+**Import to agent** covers all six catalog entries: native sessions for Codex, Claude Code and DeepSeek Harness; complete transcript packages for ChatGPT, local models and custom clients. Use the desktop app or local MCP `import_task_conversation` for native imports. Repeating a snapshot reuses its session; changed history creates another session and preserves local continuation.
 
 ### Edit the flowchart
 
@@ -154,10 +168,10 @@ Clients check the connected server for updates. The administrator decides when t
 ./Update-Server.ps1 -Check
 
 # Install the specified version and restart a running Windows backend if needed
-./Update-Server.ps1 -Version 0.0.14
+./Update-Server.ps1 -Version 0.0.15
 ~~~
 
-Omit `-Version 0.0.14` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
+Omit `-Version 0.0.15` to install the latest stable release. Use `-Port 4310` to specify the listener to check. Downgrades are rejected. Some early internal preview builds have higher versions. Test them in a separate folder. If you already installed the initial 0.0.4 ZIP, stop the server and overlay the revised backend ZIP once for graceful shutdown support. Preserve `data` and `artifacts`.
 
 A clean Git checkout fast-forwards to the official tag. ZIP deployments keep copies of replaced files in `artifacts/server-update-*/previous`. Both preserve `data` and verify downloaded assets against GitHub SHA256 digests. Running the command again can restore a missing installer.
 
@@ -165,7 +179,7 @@ On Windows the updater verifies the listener, project path and running version. 
 
 Stop the server manually on other platforms or if its identity cannot be verified, such as older versions started with a relative path and no process record. A stopped server stays stopped. Start it manually in local or LAN mode.
 
-For manual deployment, place `AgentSyncSetup-0.0.14-win-x64.exe` in `artifacts/desktop-0.0.14/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
+For manual deployment, place `AgentSyncSetup-0.0.15-win-x64.exe` in `artifacts/desktop-0.0.15/` under the server root. Check version and digest at `/api/client/desktop-release` and download the installer at `/api/client/desktop-download`. Other APIs work without an installer.
 
 The Windows client protects local MCP credentials with current-user DPAPI. Update clients sharing a credential before its first read migrates it in the private directory. Password changes revoke MCP tokens.
 

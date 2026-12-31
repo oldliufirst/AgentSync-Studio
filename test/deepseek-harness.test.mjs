@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {existsSync,mkdirSync,mkdtempDisposableSync,readdirSync,readFileSync,realpathSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath,pathToFileURL} from 'node:url';
+import {createHash} from 'node:crypto';
 import {configureHarness,harnessPatch,openHarness,refreshHarness} from '../lib/deepseek-harness.mjs';
 
 const read=file=>readFileSync(file,'utf8');
@@ -76,19 +77,23 @@ test('Harness preserves conflicting patches and unrelated plugin directories',t=
   assert.equal(read(patch),'[]');
 });
 
-test('Harness uses the packaged MCP in the account directory and backs up the user patch once',t=>{
+test('Harness opens the workspace but uses the packaged MCP from the private account directory',async t=>{
   const {home,project,profile,patch,root,records}=fixture(t);
   const {accountRoot,credential,workspace,file}=project(),original='# Preserve me\n- id: user-theme\n';
   write(patch,original);
   const first=configureHarness(accountRoot);
   assert.deepEqual(configureHarness(accountRoot),first);
-  assert.equal(first.directory,realpathSync.native(accountRoot));
+  assert.equal(first.directory,realpathSync.native(workspace));
+  const {binding}=await import(pathToFileURL(join(root,'host-v2.mjs')));
+  assert.equal(binding(first.directory).accountRoot,accountRoot);
+  assert.equal(binding(first.directory).mcpDirectory,accountRoot);
+  assert.equal(binding(accountRoot),undefined);
   assert.equal(read(patch),harnessPatch(original));
   const backups=readdirSync(profile).filter(name=>name.endsWith('.bak'));
   assert.equal(backups.length,1);
   assert.equal(read(join(profile,backups[0])),original);
   for(const name of ['package.json','host.mjs','client.js']){
-    assert.equal(read(join(root,name)),read(new URL('../lib/dsh/'+name,import.meta.url)));
+    assert.equal(read(join(root,name==='host.mjs'?'host-v2.mjs':name)),read(new URL('../lib/dsh/'+name,import.meta.url)));
   }
   const all=records();
   assert.equal(all.length,1);
@@ -99,6 +104,25 @@ test('Harness uses the packaged MCP in the account directory and backs up the us
   assert.equal(record.revision,first.revision);
   assert.doesNotMatch(JSON.stringify(record),/untrusted|not-for-the-profile/);
   assert.equal(json(file).mcpServers.agentsync.command,'untrusted.exe');
+  write(join(workspace,'.agentsync','project.json'),{projectId:'another'});
+  assert.equal(binding(first.directory),undefined);
+});
+
+test('an existing Harness profile migrates only its managed block and retires the account shortcut',async t=>{
+  const {project,root,patch,profile}=fixture(t),{accountRoot,workspace}=project();
+  const {directory}=configureHarness(accountRoot);
+  const before=harnessPatch('# my settings\n').replace('host-v2.mjs','host.mjs');
+  write(patch,before);
+  const record=dir=>join(root,createHash('sha256').update(realpathSync.native(dir).toLowerCase()).digest('hex')+'.json');
+  write(record(accountRoot),{...json(record(workspace)),directory:realpathSync.native(accountRoot)});
+  configureHarness(accountRoot);
+  assert.equal(read(patch),before.replace('host.mjs','host-v2.mjs'));
+  assert.ok(readdirSync(profile).some(name=>name.endsWith('.bak')&&read(join(profile,name))===before));
+  const {binding}=await import(pathToFileURL(join(root,'host-v2.mjs')));
+  assert.equal(binding(directory).projectId,'p');
+  assert.equal(binding(realpathSync.native(accountRoot)),undefined);
+  assert.throws(()=>configureHarness(project('p','bob').accountRoot),/其他项目或账号|多个账号/);
+  assert.equal(binding(directory),undefined);
 });
 
 test('credential rotation only refreshes an existing binding, without opening a workspace',t=>{
@@ -117,7 +141,7 @@ test('credential rotation only refreshes an existing binding, without opening a 
   assert.notEqual(all[0].revision,revision);
   assert.equal(all[0].args[2],next);
   assert.doesNotMatch(JSON.stringify(all),/secret/);
-  assert.ok(!existsSync(join(root,'open.json')));
+  assert.ok(!existsSync(join(root,'open-v2.json')));
 });
 
 test('Harness validates project and credential scope before modifying the profile',t=>{
@@ -135,22 +159,27 @@ test('Harness validates project and credential scope before modifying the profil
   assert.ok(!existsSync(profile));
 });
 
-test('a mapped project opens the main directory and another project or account cannot inherit it',t=>{
-  const {project,records}=fixture(t);
+test('a mapped project opens the main directory and another project or account cannot inherit it',async t=>{
+  const {project,records,root}=fixture(t);
   const first=project('p','alice',true);
-  assert.equal(configureHarness(first.accountRoot).directory,realpathSync.native(first.agentDirectory));
+  const {directory}=configureHarness(first.accountRoot);
+  assert.equal(directory,realpathSync.native(first.agentDirectory));
+  const {binding}=await import(pathToFileURL(join(root,'host-v2.mjs')));
+  assert.equal(binding(directory).mcpDirectory,directory);
   const initial=records();
   for(const [projectId,accountId] of [['p','bob'],['q','alice']]){
     const other=project(projectId,accountId,true);
     assert.throws(()=>configureHarness(other.accountRoot),/已绑定其他项目或账号/);
+    assert.equal(binding(directory),undefined);
     assert.deepEqual(records(),initial);
   }
 });
 
 test('Harness open requests wait for a matching reply and distinguish launch and registration failures',async t=>{
-  const {project,root}=fixture(t),{accountRoot}=project();
+  const {project,root}=fixture(t),{accountRoot,workspace}=project();
   const {directory,revision}=configureHarness(accountRoot);
-  const request=join(root,'open.json'),reply=join(root,'result.json');
+  assert.equal(directory,realpathSync.native(workspace));
+  const request=join(root,'open-v2.json'),reply=join(root,'result-v2.json');
   for(const status of ['registered','requested']){
     const result=await openHarness(accountRoot,async target=>{
       const job=json(request);
