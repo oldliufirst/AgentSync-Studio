@@ -15,7 +15,9 @@ async function loadPersonalConversations(container){
   const result=await api('/conversations?offset='+offset);if(!container.isConnected)return;
   container.replaceChildren();
   const hint=element('p',label('对话只归当前账号所有，不要求绑定任务。包含可见说明、工具调用与结果及附件记录。换电脑可登录此账号恢复，或使用导出包搬迁。','Private to your account; no task required. Includes visible updates, tool calls, results and attachment records. Sign in on another computer or transfer an exported package.'));hint.className='notice';container.append(hint);
-  const actions=element('div');actions.className='actions';actions.append(button(label('选择对话上传到我名下','Upload selected conversations'),uploadView),button(label('从文件恢复到 Agent','Restore a file to an agent'),()=>restoreView()),button(label('刷新','Refresh'),()=>index()));container.append(actions);
+  const actions=element('div');actions.className='actions';
+  if(typeof desktopRpc==='function'){const local=element('button',label('读取本机对话','Browse local conversations'));local.type='button';local.className='btn primary sm';local.setAttribute('data-conversation-browser','');actions.append(local);}
+  actions.append(button(label('从文件上传','Upload a transcript file'),uploadView),button(label('从文件恢复到 Agent','Restore a file to an agent'),()=>restoreView()),button(label('刷新','Refresh'),()=>index()));container.append(actions);
   if(!result.conversations.length)container.append(element('p',label('还没有个人对话。可选择其他 Agent 的记录文件，或导入之前导出的恢复包。','No personal conversations yet. Choose another agent’s transcript or an exported recovery package.')));
   for(const conversation of result.conversations){
    const row=element('article');row.className='report';row.append(element('strong',conversation.title||conversation.agent),element('p',conversation.agent+' · '+conversation.count+label(' 条记录 · ',' records · ')+date(conversation.updatedAt)),button(label('查看对话与过程','Read conversation and process'),()=>read(conversation)),button(label('恢复到 Agent','Restore to agent'),()=>restoreView(conversation)));

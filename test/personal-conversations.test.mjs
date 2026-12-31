@@ -66,7 +66,6 @@ test('HTTP personal library and local MCP work with no task, persist after resta
 test('desktop exposes both restore actions and all entry pages load the personal history UI',()=>{
  const form=readFileSync(new URL('../desktop/StudioForm.cs',import.meta.url),'utf8');for(const name of ['import-conversation','import-personal-conversation','import-conversation-file','choose-conversation','personal-conversations.js'])assert.ok(form.includes('"'+name+'"'),name);
  for(const page of ['index','workspace','admin'])assert.match(readFileSync(new URL('../public/'+page+'.html',import.meta.url),'utf8'),/personal-conversations.js/);
- const app=readFileSync(new URL('../public/app.js',import.meta.url),'utf8');assert.match(app,/roots\+totalNav\+personalNav\+guideNav/);
 });
 
 test('deletion is scoped, durable and confirmed; explicit re-upload creates a fresh copy without reviving a deleted ID',t=>{

@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempDisposableSync,mkdirSync,writeFileSync,readFileSync,realpathSync} from 'node:fs';
+import {mkdtempDisposableSync,mkdirSync,writeFileSync,readFileSync,realpathSync,symlinkSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
@@ -41,6 +41,13 @@ test('Codex uses indexed titles and verifies selected session identity before re
  const snapshot=await sources.read(list.conversations[0].selectionId);assert.equal(snapshot.messages[0].content,'original');assert.deepEqual(requests[1].params.includedThreadIds,[id]);assert.equal(requests[2].params.includeTurns,false);assert.equal(closes,2);
 });
 
+test('a linked Codex home resolves to its trusted root while nested transcript links remain blocked',async t=>{
+ const base=fixture(t),home=join(base.directory,'store'),alias=join(base.directory,'home-link'),outside=join(base.directory,'unrelated'),id=randomUUID();mkdirSync(join(home,'sessions'),{recursive:true});mkdirSync(outside);
+ symlinkSync(home,alias,process.platform==='win32'?'junction':'dir');symlinkSync(outside,join(home,'sessions','escape'),process.platform==='win32'?'junction':'dir');
+ const connect=input=>{assert.equal(input.codexHome,realpathSync.native(home));return {ready:async()=>{},close:async()=>{},request:async method=>method==='thread/list'?{data:[{id,cwd:base.directory,name:'Selected',updatedAt:1}],nextCursor:null}:{thread:{id,cwd:base.directory,path:join(home,'sessions','escape','selected.jsonl')}}};};
+ const sources=createAgentConversationSources({...base,codex:{codexHome:alias,connect}}),page=await sources.list({agent:'Codex'});assert.equal(page.conversations.length,1);await assert.rejects(sources.read(page.conversations[0].selectionId),/链接/);
+});
+
 test('Harness uses session metadata and read-only persistence, preserving visible tools while excluding private blocks',async t=>{
  const {directory}=fixture(t),id=randomUUID(),events=harnessImportEvents({id,directory,title:'Selected title',createdAt:'2026-01-01T00:00:00Z',messages:[{role:'user',content:'Original user'},{role:'assistant',content:'Original assistant'}]});
  events.push({seq:events.length,time:2,type:'assistant/message',data:{message:{content:[{type:'reasoning',text:'private'},{type:'text',text:'Visible update'},{type:'tool-call',id:'c',name:'shell',arguments:'history only'}]}}},{seq:events.length+1,time:3,type:'tool/call',data:{callId:'c',name:'shell',arguments:'history only'}},{seq:events.length+2,time:4,type:'tool/result',data:{message:{toolCallId:'c',content:[{type:'text',text:'Original output'}]}}});
@@ -69,6 +76,6 @@ test('local Agent directly uploads its selected conversation, separates task and
 
 test('installed Codex lists and exports an isolated imported session without prompts or model calls',{skip:!process.env.AGENTSYNC_TEST_CODEX},async t=>{
  const base=fixture(t),home=join(base.directory,'codex'),messages=[original('one','Visible original')],input={...base,projectId:'p',taskId:'t',conversationId:'c',target:'Codex',readPage:async()=>({projectId:'p',taskId:'t',conversationId:'c',title:'Selected native session',agent:'test',messages:messages.map((m,sequence)=>({...m,sequence})),through:1,nextOffset:null})};
- const imported=await importTaskConversation(input,{codex:{codexHome:home}}),sources=createAgentConversationSources({...base,codex:{codexHome:home,currentAccountOnly:false}}),list=await sources.list({agent:'Codex'}),selected=list.conversations.find(item=>item.sessionId===imported.sessionId);assert.ok(selected);
+ const imported=await importTaskConversation(input,{codex:{codexHome:home}}),linkedHome=join(base.directory,'codex-linked');symlinkSync(home,linkedHome,process.platform==='win32'?'junction':'dir');const sources=createAgentConversationSources({...base,codex:{codexHome:linkedHome,currentAccountOnly:false}}),list=await sources.list({agent:'Codex'}),selected=list.conversations.find(item=>item.sessionId===imported.sessionId);assert.ok(selected);
  const snapshot=await sources.read(selected.selectionId);assert.ok(snapshot.messages.some(item=>item.content==='Visible original'));assert.doesNotMatch(JSON.stringify(snapshot),/"role":"system"/);
 });
