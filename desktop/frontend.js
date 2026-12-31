@@ -11,7 +11,22 @@ const desktopOriginalLogin=renderLogin;renderLogin=function(){desktopOriginalLog
 launchClientAction=token=>desktopMessage({kind:'protocol',url:'agentsync://action?'+new URLSearchParams({server:location.origin,token})});
 launchClientProbe=token=>desktopMessage({kind:'protocol',url:'agentsync://probe?'+new URLSearchParams({server:location.origin,token})});
 const desktopOriginalAction=action;
+async function desktopCheckoutRemoval(id,deleteExisting=false){
+ const text=(zh,en)=>studioLanguage==='en'?en:zh;
+ const plan=await desktopRpc('preview-checkout-removal',{checkoutId:id,deleteExisting});
+ const paths=items=>items.map(path=>'<li class="mono">'+esc(path)+'</li>').join('');
+ formModal(text('删除本机副本','Delete local copy'),text('只删除预览列出的目录和此副本登记；平台项目、远端仓库及其他账号保留。','Delete only the listed directories and this copy’s registrations. Keep the server project, remote repositories and other accounts.'),'delete-local-checkout',
+  '<div class="notice warn"><strong>'+esc(plan.project)+' · '+esc(plan.device)+'</strong><p>'+(plan.phase==='removed'?text('文件已删除，本次只补报后台登记：','Files are already removed. Retry server confirmation only:'):text('将删除：','Directories to delete:'))+'</p><ul>'+paths(plan.targets)+'</ul></div>'+
+  (plan.preserved.length?'<div class="notice"><p>'+text('保留已有工程：','Existing projects to keep:')+'</p><ul>'+paths(plan.preserved)+'</ul></div>':'')+
+  '<p class="small muted">'+text('未列出的根目录文件和共享资料保留。删除文件失败时不会清除登记，可重试完成。','Unlisted root files and shared content are kept. If file deletion fails, registrations remain available for retry.')+'</p>'+
+  (plan.resuming?'<p>'+text('按上次确认的范围重试。','Retry the previously confirmed scope.')+'</p>':'<button type="button" class="btn sm" data-action="preview-copy-removal" data-id="'+esc(id)+'" data-existing="'+(!plan.deleteExisting)+'">'+(plan.deleteExisting?text('改为保留已有仓库并重新预览','Keep existing repositories and preview again'):text('包含已有仓库并重新预览','Include existing repositories and preview again'))+'</button>')+
+  '<input type="hidden" name="fingerprint" value="'+esc(plan.fingerprint)+'">'+field(text('输入项目代号 ','Type the project code ')+esc(plan.code), 'confirm')+
+  '<label class="checkbox"><input type="checkbox" name="discardChanges">'+text('同时删除以上目录内未提交的文件（否则发现改动时停止）','Also delete uncommitted files in these directories (otherwise stop if changes are found)')+'</label>',
+  'data-copy="'+esc(id)+'" data-existing="'+plan.deleteExisting+'"',text('删除本机文件和登记','Delete local files and registrations'));
+}
 action=async function(name,id){
+ if(name==='delete-copy'){await desktopCheckoutRemoval(id);return;}
+ if(name==='preview-copy-removal'){const button=$('[data-action="preview-copy-removal"]');await desktopCheckoutRemoval(id,button?.dataset.existing==='true');return;}
  if(['pull-project','re-pull-copy','setup-agent-plugin','setup-local-mcp'].includes(name)){
   const copy=name==='re-pull-copy'?data?.checkouts.find(copy=>copy.id===id):null;
   desktopMessage({kind:'onboarding',projectId:copy?.projectId||(name==='pull-project'?id:null)||projectId,workspace:copy?.localPath||''});return;

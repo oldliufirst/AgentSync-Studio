@@ -25,7 +25,7 @@ createInterface({input:process.stdin}).on('line',line=>{pending=pending.then(asy
  actions['stage-update']=()=>stageDesktopUpdate(session.origin,{onProgress:message=>send({id:activeId,progress:message})});
  Object.assign(actions,native);
  actions['configure-tool']=async input=>{const ticket=(await session.request('/api/client/actions','POST',{kind:'configure',tool:input.tool,mode:input.tool==='Claude Code'?'terminal':'gui',deviceId:clientIdentity().deviceId})).body;return runDesktopProtocol(session,'agentsync://action?'+new URLSearchParams({server:session.origin,token:ticket.token}));};
- if(!actions[request.action])throw Error('不支持此操作');const perform=()=>actions[request.action](request.input||{});send({id:request.id,result:await (['upload-local-conversation','setup','connect','protocol','revert-node-version','review-operation','local-action'].includes(request.action)?withLocalOperation('项目操作',perform):perform())});
+ if(!actions[request.action])throw Error('不支持此操作');const perform=()=>actions[request.action](request.input||{});send({id:request.id,result:await (['delete-local-checkout','forget-local-checkout','upload-local-conversation','setup','connect','protocol','revert-node-version','review-operation','local-action'].includes(request.action)?withLocalOperation('项目操作',perform):perform())});
  }catch(error){send({id:request?.id,error:systemText(redactDesktopError(error.message),language(request?.language))});}finally{activeId=null;}
 });});
 

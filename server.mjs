@@ -536,17 +536,18 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         if(route[2]==='checkout-remove-redeem'){
           let found;for(const p of state.projects){const action=p.checkoutActions.find(action=>action.tokenHash===digest(String(input.token||'')));if(action)found={p,action};}
           if(!found)fail('副本删除请求不存在',404);const {p,action}=found,copy=p.checkouts.find(copy=>copy.id===action.checkoutId);
-          if(action.used||action.expires<Date.now()||!copy||!activeAccount(state.users.find(user=>user.id===action.ownerId)))fail('副本删除请求已失效',403);
+          if(action.used||action.expires<Date.now()||!copy||copy.deletedAt||action.checkoutSyncedAt!==copy.lastSyncedAt||!activeAccount(state.users.find(user=>user.id===action.ownerId)))fail('副本删除请求已失效',403);
           if(copy.deviceId!==input.deviceId)fail('此副本属于另一台电脑，请在对应电脑打开网页执行删除',403);
           action.used=true;const token=randomBytes(32).toString('hex');action.leaseHash=digest(token);action.leaseExpires=Date.now()+10*60000;persist();
-          json(res,200,{token,copy:{...copy,projectId:p.id,discardChanges:action.discardChanges}});return;
+          json(res,200,{token,copy:{...copy,projectId:p.id,discardChanges:action.discardChanges,deleteExisting:action.deleteExisting,fingerprint:action.fingerprint}});return;
         }
         if(route[2]==='checkout-removed'){
           const token=(req.headers.authorization||'').replace(/^Bearer /,'');let found;
           for(const p of state.projects){const action=p.checkoutActions.find(action=>action.leaseHash===digest(token));if(action)found={p,action};}
-          if(!found||found.action.leaseExpires<Date.now()||found.action.complete)fail('副本删除会话已失效',403);
-          const {p,action}=found,copy=p.checkouts.find(copy=>copy.id===action.checkoutId);if(!activeAccount(state.users.find(user=>user.id===action.ownerId))||!copy)fail('账号或副本已失效',403);
-          action.complete=true;copy.message=required(input.message,'删除结果',1000);
+          if(!found||found.action.leaseExpires<Date.now())fail('副本删除会话已失效',403);
+          if(found.action.complete){json(res,200,{ok:true});return;}
+          const {p,action}=found,copy=p.checkouts.find(copy=>copy.id===action.checkoutId);if(!activeAccount(state.users.find(user=>user.id===action.ownerId))||!copy||copy.deletedAt||action.checkoutSyncedAt!==copy.lastSyncedAt)fail('账号或副本已失效',403);
+          action.complete=true;action.completedAt=now();copy.message=required(input.message,'删除结果',1000);
           if(input.ok===true){copy.deletedAt=now();copy.status='deleted';for(const session of p.projectSessions.filter(session=>session.checkoutId===copy.id))session.revoked=true;event(p,action.ownerId,'本机副本删除',`${copy.deviceName} · ${copy.localPath}；平台项目与远端仓库保留`);}else copy.status='blocked';
           persist();json(res,200,{ok:true});return;
         }
@@ -712,8 +713,8 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         const p=state.projects.find(p=>p.checkouts.some(copy=>copy.id===route[2]&&copy.ownerId===user.id)),copy=p?.checkouts.find(copy=>copy.id===route[2]);if(!copy)fail('本机副本不存在',404);
         if(req.method==='DELETE'&&route.length===3){copy.deletedAt=now();copy.status='forgotten';for(const session of p.projectSessions.filter(session=>session.checkoutId===copy.id))session.revoked=true;persist();json(res,200,{ok:true});return;}
         if(req.method==='POST'&&route[3]==='remove-invite'){
-          if(input.confirm!==p.code)fail('请输入项目代号确认删除本机副本');if(copy.deviceId==='legacy')fail('请用新版组件重新拉取此路径，以登记设备后再删除');
-          const token=randomBytes(24).toString('hex');p.checkoutActions.push({id:id(),checkoutId:copy.id,ownerId:user.id,discardChanges:input.discardChanges===true,tokenHash:digest(token),expires:Date.now()+5*60000,used:false});persist();json(res,201,{token});return;
+          if(copy.deletedAt)fail('本机副本登记已移除，请刷新列表',409);if(input.confirm!==p.code)fail('请输入项目代号确认删除本机副本');if(copy.deviceId==='legacy')fail('请用新版组件重新拉取此路径，以登记设备后再删除');
+          const token=randomBytes(24).toString('hex');p.checkoutActions.push({id:id(),checkoutId:copy.id,ownerId:user.id,checkoutSyncedAt:copy.lastSyncedAt,discardChanges:input.discardChanges===true,deleteExisting:input.deleteExisting===true,fingerprint:typeof input.fingerprint==='string'?input.fingerprint:null,tokenHash:digest(token),expires:Date.now()+5*60000,used:false});persist();json(res,201,{token});return;
         }
         fail('副本操作不存在',404);
       }
