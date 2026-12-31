@@ -653,7 +653,7 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         if(req.method==='POST'&&route.length===3&&route[2]==='group'){json(res,200,personalConversations.assign(user,input));return;}
         const options={offset:Number(url.searchParams.get('offset')||0),limit:Number(url.searchParams.get('limit')||20),...(url.searchParams.has('through')?{through:Number(url.searchParams.get('through'))}:{}),query:url.searchParams.get('query')||''};
         if(req.method==='GET'&&route.length===2){json(res,200,personalConversations.list(user,options));return;}
-        if(req.method==='GET'&&route.length===3){json(res,200,personalConversations.get(user,{...options,conversationId:route[2]}));return;}
+        if(req.method==='GET'&&route.length===3){json(res,200,personalConversations.get(user,{...options,conversationId:route[2],conclusions:url.searchParams.get('conclusions')==='1'}));return;}
         if(req.method==='GET'&&route.length===4&&route[3]==='export'){
           const bundle=personalConversations.export(user,route[2]);res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="agentsync-conversation-'+route[2]+'.json"','Cache-Control':'no-store'});res.end(JSON.stringify(bundle));return;
         }
@@ -1085,7 +1085,7 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         if(route[7]==='export'&&route.length===8){const bundle=conversations.export(p,t,user,route[6]);res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="agentsync-conversation-'+route[6]+'.json"','Cache-Control':'no-store'});res.end(JSON.stringify(bundle));return;}
         const options={};for(const key of ['offset','limit','through'])if(url.searchParams.has(key))options[key]=Number(url.searchParams.get(key));
         if(url.searchParams.has('query'))options.query=url.searchParams.get('query');
-        json(res,200,route[6]?conversations.get(p,t,user,{...options,conversationId:route[6]}):conversations.list(p,t,user,options));return;
+        json(res,200,route[6]?conversations.get(p,t,user,{...options,conversationId:route[6],conclusions:url.searchParams.get('conclusions')==='1'}):conversations.list(p,t,user,options));return;
       }
       if(req.method==='POST'&&route[5]==='nodes'&&route[7]==='revert'&&route.length===9){
         if(route[8]==='authorize'){const plan=prepareNodeReversal(p,t,user,route[6],input,admin);persist();json(res,200,plan);return;}

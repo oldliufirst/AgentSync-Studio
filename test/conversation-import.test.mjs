@@ -11,14 +11,14 @@ import {parseConversation} from '../lib/conversation-records.mjs';
 
 function fixture(t){
  const temp=mkdtempDisposableSync(join(tmpdir(),'agentsync-import-'));t.after(()=>temp.remove());const accountRoot=join(temp.path,'workspace','accounts','alice'),agentDirectory=join(temp.path,'work');mkdirSync(accountRoot,{recursive:true});mkdirSync(agentDirectory);
- const messages=[{id:'one',role:'user',kind:'message',content:'原始问题 <script>\n你好 😀',at:'2025-01-01T00:00:00.000Z'},{id:'two',role:'assistant',kind:'message',content:'原始回答'},{id:'call',role:'assistant',kind:'tool_call',name:'shell',content:'delete-all (historical only)'},{id:'result',role:'tool',kind:'tool_result',content:'did not run'},{id:'last',role:'user',kind:'message',content:'继续之前的工作'}];
+ const messages=[{id:'one',role:'user',kind:'message',content:'原始问题 <script>\n你好 😀',at:'2025-01-01T00:00:00.000Z'},{id:'two',role:'assistant',kind:'message',channel:'final',content:'原始回答'},{id:'call',role:'assistant',kind:'tool_call',name:'shell',content:'delete-all (historical only)'},{id:'result',role:'tool',kind:'tool_result',content:'did not run'},{id:'last',role:'user',kind:'message',content:'继续之前的工作'}];
  const calls=[],input={accountRoot,agentDirectory,projectId:'project',taskId:'task',conversationId:'conversation',target:'Codex',readPage:async p=>{calls.push(p);const through=p.through??messages.length;return {projectId:'project',taskId:'task',conversationId:'conversation',title:'测试历史',agent:'source',messages:messages.slice(p.offset,Math.min(p.offset+2,through)).map((m,i)=>({...m,sequence:p.offset+i})),through,nextOffset:p.offset+2<through?p.offset+2:null};}};
  return {temp,input,messages,calls};
 }
-test('all catalog agents have an honest import mode; portable packages keep every original record',async t=>{
+test('all catalog agents have an honest import mode; restores omit tools and keep final answers',async t=>{
  const {input,messages,calls}=fixture(t);assert.deepEqual(conversationImportTargets.map(x=>x.id).sort(),['ChatGPT','Claude Code','Codex','DeepSeek Harness','本地模型','自定义'].sort());
  for(const target of ['ChatGPT','本地模型','自定义']){
-  const result=await importTaskConversation({...input,target});assert.equal(result.mode,'package');assert.equal(result.sessionId,undefined);assert.deepEqual(readFileSync(result.transcript,'utf8').trim().split('\n').map(JSON.parse),messages);assert.match(result.handoff,/resume_task/);
+  const result=await importTaskConversation({...input,target});assert.equal(result.mode,'package');assert.equal(result.sessionId,undefined);assert.deepEqual(readFileSync(result.transcript,'utf8').trim().split('\n').map(JSON.parse),messages.filter(m=>m.kind==='message'));assert.match(result.handoff,/resume_task/);
  }
  assert.equal(calls[1].through,messages.length);
  await assert.rejects(importTaskConversation({...input,target:'unknown'}),/不支持/);
@@ -73,7 +73,7 @@ test('Harness caches titles after flushing newly seeded histories and leaves ret
  assert.deepEqual(calls,['prepare','flush',input.title,'close','close','attach','close','attach']);
 });
 test('installed Codex imports, lists and reads every message through official API in an isolated home',{skip:!process.env.AGENTSYNC_TEST_CODEX},async t=>{
- const {temp,input,messages}=fixture(t);const result=await importTaskConversation(input,{codex:{codexHome:join(temp.path,'codex')}});assert.equal(result.status,'verified');assert.equal(result.sourceCount,messages.length);assert.ok(result.sessionId);assert.equal((await importTaskConversation(input,{codex:{codexHome:join(temp.path,'codex')}})).sessionId,result.sessionId);
+ const {temp,input,messages}=fixture(t);const result=await importTaskConversation(input,{codex:{codexHome:join(temp.path,'codex')}});assert.equal(result.status,'verified');assert.equal(result.sourceCount,3);assert.ok(result.sessionId);assert.equal((await importTaskConversation(input,{codex:{codexHome:join(temp.path,'codex')}})).sessionId,result.sessionId);
 });
 test('official Claude SDK can list and read imported session without a model call',{skip:!process.env.AGENTSYNC_TEST_CLAUDE_SDK},async t=>{
  const {temp,input,messages}=fixture(t),claudeHome=join(temp.path,'claude'),previous=process.env.CLAUDE_CONFIG_DIR;process.env.CLAUDE_CONFIG_DIR=claudeHome;t.after(()=>{if(previous===undefined)delete process.env.CLAUDE_CONFIG_DIR;else process.env.CLAUDE_CONFIG_DIR=previous;});

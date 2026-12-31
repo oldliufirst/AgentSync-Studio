@@ -35,6 +35,7 @@ await apply(ctx);
 
 async function seed({messages,title,tool}){
  const id=randomUUID(),createdAt=new Date().toISOString();
+ messages.splice(1,0,{role:'assistant',content:'正在检查中间步骤'});
  const events=harnessImportEvents({id,messages,title,createdAt});
  const event=events.find(e=>e.type==='assistant/message');
  const {turn,step,message}=event.data,callId=tool.id;

@@ -24,6 +24,27 @@ function store(t,path=':memory:'){
  return {db,history,task,alice,bob,project,append};
 }
 
+test('legacy mixed histories restore and append by Q&A offsets without changing the original archive',t=>{
+ const {db,history,project,task,alice,append}=store(t);
+ const question=message('q'),answer={...message('a','最终结论'),role:'assistant',channel:'final'};
+ const log={...message('log','code dump'),kind:'tool_result',role:'tool'};
+ append([question,answer]);
+ const args=[project.id,task.id,'session'];
+ db.prepare('UPDATE task_conversation_messages SET sequence=2 WHERE projectId=? AND taskId=? AND conversationId=? AND sequence=1').run(...args);
+ db.prepare('INSERT INTO task_conversation_messages VALUES(?,?,?,?,?,?)').run(...args,1,log.id,JSON.stringify(log));
+ db.prepare('UPDATE task_conversations SET count=3 WHERE projectId=? AND taskId=? AND id=?').run(...args);
+ const read=options=>history.get(project,task,alice,{conversationId:'session',conclusions:true,...options});
+ const first=read({limit:1});assert.equal(first.through,2);assert.equal(first.nextOffset,1);
+ assert.equal(read({offset:1,through:2}).messages[0].content,'最终结论');
+ assert.equal(append([question,answer],0,{conclusions:true}).duplicate,true);
+ assert.equal(append([message('q2')],2,{conclusions:true}).added,1);
+ assert.deepEqual(read({}).messages.map(m=>m.id),['q','a','q2']);
+ assert.deepEqual(read({conclusions:false}).messages.map(m=>m.id),['q','log','a','q2']);
+ assert.deepEqual(history.resume(project,task,alice).recent.messages.map(m=>m.id),['q','a','q2']);
+ assert.throws(()=>append([log],3,{conclusions:true}),/最终答复/);
+ assert.throws(()=>append([{...answer,content:'changed'}],1,{conclusions:true}),/冲突/);
+ assert.throws(()=>history.get(project,task,{id:'bob'},{conversationId:'session',conclusions:true}),/权限/);
+});
 test('original messages persist with atomic idempotent append, strict ordering and stable pagination',t=>{
  const {history,project,task,alice,append}=store(t);
  const originals=[message('one','中文\n<script>original</script>'),message('two','x'.repeat(48000)),message('three','y'.repeat(48000))];

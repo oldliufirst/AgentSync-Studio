@@ -14,6 +14,7 @@ sealed partial class StudioForm : Form {
     readonly string home;
     readonly WebView2 web = new WebView2 { Dock = DockStyle.Fill };
     readonly MainForm onboarding;
+    readonly Dictionary<string, string> conversationFiles = new Dictionary<string, string>();
     string origin, serverAddress; bool bridgeBusy, updating;
     internal StudioForm(string home) {
         this.home = home; onboarding = new MainForm(home, true);
@@ -90,6 +91,24 @@ sealed partial class StudioForm : Form {
                 serverAddress = N.S(valid, "origin");
                 if (Convert.ToInt32(valid["failed"]) > 0) MessageBox.Show(this, StudioLanguage.Text("部分本机副本无法更新地址，请登录后重新绑定已有项目。", "Some local copies could not be updated. Bind those projects again after signing in."));
                 await Reply(id, valid, null); await NavigateServer(); return;
+            }
+            if (kind == "choose-conversations") {
+                using (var dialog = new OpenFileDialog { Title = StudioLanguage.Text("选择聊天记录或恢复包", "Choose transcripts or recovery packages"), Filter = "Conversation files (*.json;*.jsonl)|*.json;*.jsonl", CheckFileExists = true, Multiselect = true }) {
+                    conversationFiles.Clear();
+                    if (dialog.ShowDialog(this) == DialogResult.OK)
+                        foreach (var file in dialog.FileNames) conversationFiles.Add(Guid.NewGuid().ToString(), file);
+                    await Reply(id, new { files = conversationFiles.Select(pair => new { selectionId = pair.Key, name = Path.GetFileName(pair.Value) }).ToArray() }, null);
+                }
+                return;
+            }
+            if (kind == "upload-conversation-file") {
+                var input = (Dictionary<string, object>)message["input"];
+                string path;
+                if (!conversationFiles.TryGetValue(N.S(input, "selectionId"), out path)) throw new Exception(StudioLanguage.Text("请重新选择会话文件", "Choose the files again"));
+                input["sourcePath"] = path;
+                await Attach(null);
+                await Reply(id, await onboarding.NativeWorker.Call(kind, input), null);
+                return;
             }
             if (kind == "rpc") {
                 string action = N.S(message, "action"); if (!new[] { "identity", "connect-review", "review-operation", "local-action", "revert-node-version", "projects", "plan", "describe", "setup", "open", "tools", "maintenance", "connections", "create-connection", "revoke-connection", "configure-tool", "import-conversation", "import-personal-conversation", "import-conversation-file", "conversation-options", "conversation-browser-options", "list-local-conversations", "upload-local-conversation", "preview-checkout-removal", "delete-local-checkout", "forget-local-checkout" }.Contains(action)) throw new Exception(StudioLanguage.Text("桌面操作无效","Desktop operation is invalid"));

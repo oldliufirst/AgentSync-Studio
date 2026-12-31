@@ -24,7 +24,7 @@ test('desktop selection reads only titles and uploads selected personal or owned
  const first=randomUUID(),second=randomUUID(),other=randomUUID();
  const browser=desktopConversationBrowser(session,{sources:input=>createAgentConversationSources({...input,providers:{Codex:{
   list:async()=>({items:[{id:first,title:'Same title',cwd:realpathSync.native(input.agentDirectory)},{id:second,title:'Same title',cwd:realpathSync.native(input.agentDirectory)},{id:other,title:'Other project',cwd:temp.path}],nextCursor:null}),
-  read:async selected=>{reads++;return {cwd:selected.cwd,title:selected.title,messages:[{id:'original',role:'user',kind:'message',content:'Exact '+selected.id},{id:'progress',role:'assistant',kind:'tool_result',content:'Visible process'}]};}
+  read:async selected=>{reads++;return {cwd:selected.cwd,title:selected.title,messages:[{id:'original',role:'user',kind:'message',content:'Exact '+selected.id},{id:'progress',role:'assistant',kind:'tool_result',content:'Visible process'},{id:'final',role:'assistant',kind:'message',channel:'final',content:'Final answer'}]};}
  }}})});
  const options=await browser['conversation-browser-options']();assert.equal(options.checkouts.length,1);assert.doesNotMatch(JSON.stringify(options),/accountRoot|token|cookie/);const checkoutId=options.checkouts[0].id;
  const list=await browser['list-local-conversations']({checkoutId,agent:'Codex'});assert.equal(list.conversations.length,2);assert.equal(reads,0);assert.equal((await session.request('/api/conversations')).body.total,0);
@@ -32,7 +32,7 @@ test('desktop selection reads only titles and uploads selected personal or owned
  const input={checkoutId,selectionId:list.conversations[1].selectionId,destination:'personal',taskId:'ignored'};
  const saved=await browser['upload-local-conversation'](input);assert.equal(saved.uploaded,true);assert.equal(saved.count,2);assert.equal(saved.taskId,undefined);
  assert.equal((await session.request('/api/conversations/'+saved.conversationId)).body.groupProject.id,projectId);
- const messages=(await session.request('/api/conversations/'+saved.conversationId)).body.messages;assert.equal(messages[0].content,'Exact '+second);assert.equal(messages[1].kind,'tool_result');assert.equal((await session.request('/api/conversations')).body.total,1);
+ const messages=(await session.request('/api/conversations/'+saved.conversationId)).body.messages;assert.equal(messages[0].content,'Exact '+second);assert.equal(messages[1].content,'Final answer');assert.doesNotMatch(JSON.stringify(messages),/Visible process/);assert.equal((await session.request('/api/conversations')).body.total,1);
  assert.equal((await browser['upload-local-conversation'](input)).duplicate,true);
  const actions=nativeDesktopActions(session),restoreInput={checkoutId,conversationId:saved.conversationId,target:'自定义'};
  const restored=await actions['import-personal-conversation'](restoreInput);assert.equal(restored.mode,'package');assert.equal(restored.directory,realpathSync.native(session.connected.agentDirectory));

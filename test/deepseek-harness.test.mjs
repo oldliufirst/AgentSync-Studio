@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {existsSync,mkdirSync,mkdtempDisposableSync,readdirSync,readFileSync,realpathSync,writeFileSync} from 'node:fs';
+import {existsSync,mkdirSync,mkdtempDisposableSync,readdirSync,readFileSync,realpathSync,utimesSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname,join} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {configureHarness,harnessPatch,openHarness,refreshHarness} from '../lib/deepseek-harness.mjs';
 
 const read=file=>readFileSync(file,'utf8');
@@ -62,9 +62,73 @@ test('Harness patch preserves existing expressions, line endings and comments an
   }
 });
 
-test('Harness upgrades the v2 managed host without changing unrelated settings',()=>{
+test('Harness upgrades managed hosts without changing unrelated settings',()=>{
  const current=harnessPatch('# user settings\r\n- id: theme\r\n');
- assert.equal(harnessPatch(current.replace('host-v3.mjs','host-v2.mjs')),current);
+ for(const old of ['host-v2.mjs','host-v3.mjs'])assert.equal(harnessPatch(current.replace('host-v4.mjs',old)),current);
+});
+
+test('Harness skips expired and unchanged import payloads, but accepts a replacement',async t=>{
+ const {project,root}=fixture(t);
+ configureHarness(project().accountRoot);
+ const {pendingHarnessImport}=await import(pathToFileURL(join(root,'host-v4.mjs')));
+ const path=join(root,'imports',randomUUID()+'.json'),seen=new Map();
+ write(path,{nonce:'old'});
+ utimesSync(path,new Date(0),new Date(0));
+ assert.equal(pendingHarnessImport(path,seen),undefined);
+ assert.equal(seen.size,0);
+ write(path,{nonce:'new'});
+ assert.equal(pendingHarnessImport(path,seen).nonce,'new');
+ assert.equal(pendingHarnessImport(path,seen),undefined);
+ write(path,{nonce:'replacement'});
+ assert.equal(pendingHarnessImport(path,seen).nonce,'replacement');
+});
+
+test('Harness only repairs missing sidebar titles for verified, untouched imports in the bound account',async t=>{
+ const {project,root}=fixture(t),{accountRoot,workspace}=project();
+ const {directory}=configureHarness(accountRoot),id=randomUUID(),createdAt=new Date().toISOString();
+ const {repairHarnessTitles}=await import(pathToFileURL(join(root,'host-v4.mjs')));
+ const {harnessImportEvents}=await import(pathToFileURL(join(root,'conversation-import.mjs')));
+ const key='a'.repeat(64),file=join(accountRoot,'.agentsync','imports',key,'import.json');
+ const target='DeepSeek Harness',title='原始标题',header={id,cwd:directory,createdAt:Date.parse(createdAt)};
+ const result={directory,sessionId:id,workspaceId:'ws',title,mode:'native',status:'verified',target};
+ const record={id,key,directory,createdAt,result,target};
+ const events=harnessImportEvents({id,title,createdAt,messages:[{role:'user',content:'question'}]});
+ const opened=[],notified=[];
+ let cached,live;
+ const services={
+  sessions:{get:()=>live},
+  sessionProjections:{summaryKeys:()=>new Set(['title']),getProjectionsFromCache:()=>({values:{title:cached}})},
+  sessionPersistence:{stat:async()=>({header})},
+  sessionController:{listState:{summarizeCold:({header})=>({sessionId:header.id,projections:{values:{title:cached}}})}},
+  sessionData:{open:async(sid,{mode})=>{
+   opened.push([sid,mode]);
+   return {header,snapshotEvents:()=>events,readonlyView:()=>({title}),close:async()=>{}};
+  }},
+  sessionProjectionCache:{write:async model=>{cached=model.readonlyView().title;}}
+ };
+ const ctx={get:key=>services[key],emit:(name,item)=>notified.push([name,item.sessionId,item.projections.values.title]),
+  workspaceRegistry:{list:()=>[{id:'ws',accounts:sid=>sid===id,getSessionHeaders:()=>[header]}]}};
+ write(file,{...record,result:{...result,workspaceId:'other'}});
+ assert.equal(await repairHarnessTitles(ctx),0);
+ write(file,record);
+ live={};
+ assert.equal(await repairHarnessTitles(ctx),0);
+ live=undefined;
+ assert.equal(opened.length,0);
+ events.push({type:'turn/start'});
+ assert.equal(await repairHarnessTitles(ctx),0);
+ events.pop();
+ events.at(-1).data.title='Renamed';
+ assert.equal(await repairHarnessTitles(ctx),0);
+ events.at(-1).data.title=title;
+ assert.equal(await repairHarnessTitles(ctx),1);
+ assert.equal(await repairHarnessTitles(ctx),0);
+ assert.deepEqual(notified,[['api-session/added',id,title]]);
+ assert.deepEqual(opened,Array(3).fill([id,'read']));
+ cached=undefined;
+ write(join(workspace,'.agentsync','project.json'),{projectId:'other'});
+ assert.equal(await repairHarnessTitles(ctx),0);
+ assert.equal(opened.length,3);
 });
 
 test('Harness history binding accepts the root entry and rejects another account marker',async t=>{
@@ -72,7 +136,7 @@ test('Harness history binding accepts the root entry and rejects another account
  write(join(accountRoot,'.agentsync','project.json'),{manifest:{projectId:'p',accountId:'u'},agentEntry:'project-root',agentDirectory:workspace});
  write(join(workspace,'.agentsync','agent-entry.json'),{projectId:'p',accountId:'u',workspace});
  write(enabled,{...info,agentDirectory:workspace});
- const {directory,revision}=configureHarness(accountRoot),{binding}=await import(pathToFileURL(join(root,'host-v3.mjs')));
+ const {directory,revision}=configureHarness(accountRoot),{binding}=await import(pathToFileURL(join(root,'host-v4.mjs')));
  assert.equal(binding(directory)?.revision,revision);assert.equal(binding(directory).mcpDirectory,directory);
  write(join(workspace,'.agentsync','agent-entry.json'),{projectId:'p',accountId:'bob',workspace});
  assert.equal(binding(directory),undefined);
@@ -100,7 +164,7 @@ test('Harness opens the workspace but uses the packaged MCP from the private acc
   const first=configureHarness(accountRoot);
   assert.deepEqual(configureHarness(accountRoot),first);
   assert.equal(first.directory,realpathSync.native(workspace));
-  const {binding}=await import(pathToFileURL(join(root,'host-v3.mjs')));
+  const {binding}=await import(pathToFileURL(join(root,'host-v4.mjs')));
   assert.equal(binding(first.directory).accountRoot,accountRoot);
   assert.equal(binding(first.directory).mcpDirectory,accountRoot);
   assert.equal(binding(accountRoot),undefined);
@@ -108,8 +172,8 @@ test('Harness opens the workspace but uses the packaged MCP from the private acc
   const backups=readdirSync(profile).filter(name=>name.endsWith('.bak'));
   assert.equal(backups.length,1);
   assert.equal(read(join(profile,backups[0])),original);
-  for(const name of ['package.json','host.mjs','client.js']){
-    assert.equal(read(join(root,name==='host.mjs'?'host-v3.mjs':name)),read(new URL('../lib/dsh/'+name,import.meta.url)));
+  for(const name of ['package.json','host.mjs','client.js','conversation-import.mjs','conversation-source.mjs','conversation-conclusions.mjs']){
+    assert.equal(read(join(root,name==='host.mjs'?'host-v4.mjs':name)),read(new URL('../lib/dsh/'+name,import.meta.url)));
   }
   const all=records();
   assert.equal(all.length,1);
@@ -127,14 +191,14 @@ test('Harness opens the workspace but uses the packaged MCP from the private acc
 test('an existing Harness profile migrates only its managed block and retires the account shortcut',async t=>{
   const {project,root,patch,profile}=fixture(t),{accountRoot,workspace}=project();
   const {directory}=configureHarness(accountRoot);
-  const before=harnessPatch('# my settings\n').replace('host-v3.mjs','host.mjs');
+  const before=harnessPatch('# my settings\n').replace('host-v4.mjs','host.mjs');
   write(patch,before);
   const record=dir=>join(root,createHash('sha256').update(realpathSync.native(dir).toLowerCase()).digest('hex')+'.json');
   write(record(accountRoot),{...json(record(workspace)),directory:realpathSync.native(accountRoot)});
   configureHarness(accountRoot);
-  assert.equal(read(patch),before.replace('host.mjs','host-v3.mjs'));
+  assert.equal(read(patch),before.replace('host.mjs','host-v4.mjs'));
   assert.ok(readdirSync(profile).some(name=>name.endsWith('.bak')&&read(join(profile,name))===before));
-  const {binding}=await import(pathToFileURL(join(root,'host-v3.mjs')));
+  const {binding}=await import(pathToFileURL(join(root,'host-v4.mjs')));
   assert.equal(binding(directory).projectId,'p');
   assert.equal(binding(realpathSync.native(accountRoot)),undefined);
   assert.throws(()=>configureHarness(project('p','bob').accountRoot),/其他项目或账号|多个账号/);
@@ -180,7 +244,7 @@ test('a mapped project opens the main directory and another project or account c
   const first=project('p','alice',true);
   const {directory}=configureHarness(first.accountRoot);
   assert.equal(directory,realpathSync.native(first.agentDirectory));
-  const {binding}=await import(pathToFileURL(join(root,'host-v3.mjs')));
+  const {binding}=await import(pathToFileURL(join(root,'host-v4.mjs')));
   assert.equal(binding(directory).mcpDirectory,directory);
   const initial=records();
   for(const [projectId,accountId] of [['p','bob'],['q','alice']]){

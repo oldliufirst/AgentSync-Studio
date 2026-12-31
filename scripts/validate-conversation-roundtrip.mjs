@@ -8,6 +8,7 @@ import {globSync,mkdtempSync,readFileSync,realpathSync,statSync,writeFileSync} f
 import {tmpdir} from 'node:os';
 import {isAbsolute,join,sep} from 'node:path';
 import {createInterface} from 'node:readline';
+import {pathToFileURL} from 'node:url';
 
 const exe=process.env.AGENTSYNC_TEST_HARNESS_EXE;
 assert.ok(exe&&isAbsolute(exe)&&statSync(exe).isFile(),'Set AGENTSYNC_TEST_HARNESS_EXE to the installed Harness executable');
@@ -17,16 +18,18 @@ Object.assign(process.env,{
  HOME:root,USERPROFILE:root,AGENTSYNC_HOME:join(root,'as'),DSH_HOME:join(root,'dsh'),CODEX_HOME:join(root,'codex')
 });
 const {createApp}=await import('../server.mjs');
-const {DesktopSession}=await import('../lib/desktop-onboarding.mjs');
-const {nativeDesktopActions}=await import('../lib/native-desktop.mjs');
-const {createAgentConversationSources}=await import('../lib/agent-conversation-sources.mjs');
-const {importTaskConversation}=await import('../lib/conversation-import.mjs');
+const runtime=process.env.AGENTSYNC_TEST_RUNTIME||join(import.meta.dirname,'..');
+const load=name=>import(pathToFileURL(join(runtime,'lib',name+'.mjs')).href);
+const {DesktopSession}=await load('desktop-onboarding');
+const {nativeDesktopActions}=await load('native-desktop');
+const {createAgentConversationSources}=await load('agent-conversation-sources');
+const {importTaskConversation}=await load('conversation-import');
 
 const codex='Codex',harness='DeepSeek Harness',workspace=join(root,'项目 A');
 const messages=agent=>Array.from({length:104},(_,i)=>({
  role:i%2?'assistant':'user',kind:'message',content:agent+' '+i+'\n原文回读，测试 ✅'
 }));
-const tool={id:'read-check',name:'fixture',args:'{"verify":"中文"}',output:'工具回执 ✓'};
+const tool={id:'read-check',name:'fixture',args:'{"verify":"中文"}',output:'private-tool-log\\r\\n'.repeat(60000)};
 const fields=({role,kind,content,name,callId})=>({role,kind,content,name,callId});
 
 async function seedCodex(location){
@@ -50,7 +53,8 @@ async function seedCodex(location){
  const index=events.findIndex(row=>row.type==='response_item'&&row.payload.role==='assistant');
  assert.ok(index>0);
  const item=payload=>({type:'response_item',timestamp:events[index].timestamp,payload:{...payload,call_id:tool.id}});
- events.splice(index+1,0,item({type:'function_call',name:tool.name,arguments:tool.args}),item({type:'function_call_output',output:tool.output}));
+ events.splice(index,0,{type:'response_item',timestamp:events[index].timestamp,payload:{type:'message',role:'assistant',phase:'commentary',content:[{type:'output_text',text:'正在检查中间步骤'}]}},
+  item({type:'function_call',name:tool.name,arguments:tool.args}),item({type:'function_call_output',output:tool.output}));
  writeFileSync(file,events.map(row=>JSON.stringify(row)).join('\n')+'\n');
  return result.sessionId;
 }
@@ -97,14 +101,15 @@ try{
   assert.equal(row.directory,workspace);
   const args={checkoutId,selectionId:row.selectionId,destination:'personal'};
   const saved=await rpc['upload-local-conversation'](args),retry=await rpc['upload-local-conversation'](args);
-  assert.equal(saved.added,106);
+  assert.equal(saved.added,104);
+  assert.deepEqual(saved.process,{messages:104,commentary:0,toolCalls:0,toolResults:0,attachments:0});
+  assert.ok(saved.excluded>0);
   assert.ok(retry.duplicate&&retry.added===0&&retry.conversationId===saved.conversationId);
   const {body}=await session.request('/api/conversations/'+saved.conversationId+'/export');
   assert.equal(body.conversation.groupProject.id,projectId);
   assert.equal(body.conversation.title,title);
   const expected=messages(agent);
-  expected.splice(2,0,{role:'assistant',kind:'tool_call',name:tool.name,callId:tool.id,content:tool.args},
-   {role:'tool',kind:'tool_result',callId:tool.id,content:tool.output});
+  assert.doesNotMatch(JSON.stringify(body),/private-tool-log|正在检查中间步骤|read-check/);
   assert.deepEqual(body.messages.map(fields),expected.map(fields));
   route.archive=body.messages;
   route.conversationId=saved.conversationId;
@@ -116,7 +121,7 @@ try{
   const result=await rpc['import-personal-conversation'](args),retry=await rpc['import-personal-conversation'](args);
   assert.equal(result.status,'verified');
   assert.equal(result.directory,workspace);
-  assert.equal(result.sourceCount,106);
+  assert.equal(result.sourceCount,104);
   assert.ok(retry.reused&&retry.sessionId===result.sessionId);
   assert.deepEqual(JSON.parse(readFileSync(result.recoveryFile,'utf8')).messages,archive);
   route.restoredId=result.sessionId;
@@ -134,10 +139,8 @@ try{
   assert.equal(row.sessionId,restoredId);
   assert.equal(row.title,query);
   const read=await sources.read(row.selectionId),expected=messages(agent);
-  expected.splice(2,0,{role:'assistant',kind:'message',content:'[历史记录 · tool_call · fixture]\n'+tool.args},
-   {role:'assistant',kind:'message',content:'[历史记录 · tool_result]\n'+tool.output});
   assert.deepEqual(read.messages.map(fields),expected.map(fields));
-  console.log(agent+' → '+target+' passed, 106/106 records, project, title, inert tools and retries');
+  console.log(agent+' → '+target+' passed, 104/104 Q&A records, project, title, retries, excluded progress and '+Buffer.byteLength(tool.output)+' bytes of tool output');
  }
 }finally{
  try{await host?.stop();}finally{await app.close();}

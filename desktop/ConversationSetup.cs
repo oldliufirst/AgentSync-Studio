@@ -67,7 +67,13 @@ sealed class ConversationSetupForm : Form {
         int request = ++generation; string operation = Value(action), owner = Value(scope); failure = null;
         scope.Enabled = operation == "sync" || operation == "restore"; taskRow.Visible = scope.Enabled && owner == "task"; savedRow.Visible = operation == "restore"; sourceRow.Visible = operation == "sync" || operation == "file"; watch.Visible = operation == "sync";
         if (operation == "sync" && Value(format) == "package") Select(format, "codex");
-        if (!scope.Enabled) { done.Enabled = true; status.Text = StudioLanguage.Text("只处理所选文件，不扫描其他对话。", "Only selected files are processed."); return; }
+        if (!scope.Enabled) {
+            done.Enabled = true;
+            status.Text = operation == "file"
+                ? StudioLanguage.Text("只恢复所选文件中的用户问题和每轮最终答复，跳过中间进度、工具调用和输出。", "Restores only your questions and each turn’s final answer, skipping progress updates, tool calls and output.")
+                : StudioLanguage.Text("本次接入不上传或恢复对话。", "No conversations will be uploaded or restored.");
+            return;
+        }
         done.Enabled = false; status.Text = StudioLanguage.Text("正在读取可访问的对话…", "Loading accessible conversations…");
         try {
             int offset = 0; bool first = true;
@@ -78,7 +84,7 @@ sealed class ConversationSetupForm : Form {
                 foreach (var item in N.Rows(result["conversations"])) saved.Items.Add(new Choice(N.S(item, "id"), N.S(item, "title") + " · " + N.S(item, "agent")));
                 Select(saved, conversationId); changing = false; first = false; offset = result["nextOffset"] == null ? -1 : Convert.ToInt32(result["nextOffset"]);
             } while (offset >= 0);
-            status.Text = StudioLanguage.Text("个人与任务记录分开保存。恢复到接入时选择的 Agent；工具过程不会重放。", "Personal and task histories stay separate. Restore to the selected agent; historical tools are not replayed.");
+            status.Text = StudioLanguage.Text("个人与任务记录分开保存。同步和恢复只保留用户问题和每轮最终答复，跳过中间进度、工具调用和输出。", "Personal and task histories stay separate. Sync and restore keep your questions and each turn’s final answer, skipping progress updates, tool calls and output.");
         } catch (Exception error) { if (request == generation) { failure = error.Message; status.Text = failure; } }
         finally { changing = false; if (!IsDisposed && request == generation) done.Enabled = true; }
     }

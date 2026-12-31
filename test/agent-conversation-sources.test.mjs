@@ -26,11 +26,11 @@ test('source listing exposes metadata only, requires a listed selection and scop
  for(const agent of ['ChatGPT','本地模型','自定义'])assert.equal((await sources.list({agent})).available,false);
 });
 
-test('Claude titles select exact native files; visible process survives and malformed selected records fail',async t=>{
+test('Claude titles select exact native files; only final answers survive and malformed selected records fail',async t=>{
  const base=fixture(t),home=join(base.directory,'claude'),id=randomUUID(),root=join(home,'projects',base.directory.replace(/[^a-zA-Z0-9]/g,'-'));mkdirSync(root,{recursive:true});const file=join(root,id+'.jsonl');
- const rows=[{type:'user',uuid:'user',sessionId:id,cwd:base.directory,message:{content:'Original question'}},{type:'assistant',uuid:'assistant',sessionId:id,cwd:base.directory,message:{content:[{type:'thinking',thinking:'private text'},{type:'text',text:'Visible explanation'},{type:'tool_use',id:'call',name:'Read',input:{path:'selected'}}]}},{type:'user',uuid:'tool',sessionId:id,cwd:base.directory,message:{content:[{type:'tool_result',tool_use_id:'call',content:'Original result'}]}},{type:'custom-title',sessionId:id,customTitle:'Pick this conversation'}];writeFileSync(file,jsonl(rows));
+ const rows=[{type:'user',uuid:'user',sessionId:id,cwd:base.directory,message:{content:'Original question'}},{type:'assistant',uuid:'assistant',sessionId:id,cwd:base.directory,message:{content:[{type:'thinking',thinking:'private text'},{type:'text',text:'Visible explanation'},{type:'tool_use',id:'call',name:'Read',input:{path:'selected'}}]}},{type:'user',uuid:'tool',sessionId:id,cwd:base.directory,message:{content:[{type:'tool_result',tool_use_id:'call',content:'Original result'}]}},{type:'assistant',uuid:'answer',sessionId:id,cwd:base.directory,message:{content:'Final answer'}},{type:'custom-title',sessionId:id,customTitle:'Pick this conversation'}];writeFileSync(file,jsonl(rows));
  const sources=createAgentConversationSources({...base,claude:{claudeHome:home}}),list=await sources.list({agent:'Claude Code',query:'Pick this'});assert.equal(list.conversations.length,1);assert.equal(list.conversations[0].title,'Pick this conversation');
- const snapshot=await sources.read(list.conversations[0].selectionId);assert.deepEqual(snapshot.messages.map(m=>m.kind),['message','message','tool_call','tool_result']);assert.doesNotMatch(JSON.stringify(snapshot),/private text/);assert.equal(snapshot.excluded,1);
+ const snapshot=await sources.read(list.conversations[0].selectionId);assert.deepEqual(snapshot.messages.map(m=>m.content),['Original question','Final answer']);assert.doesNotMatch(JSON.stringify(snapshot),/private text|Visible explanation|Original result/);assert.equal(snapshot.excluded,4);
  writeFileSync(file,jsonl(rows)+'{"partial"');await assert.rejects(sources.read(list.conversations[0].selectionId),/末行/);
 });
 

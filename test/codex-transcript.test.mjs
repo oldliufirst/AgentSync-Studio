@@ -36,11 +36,11 @@ test('the configured home junction is accepted but nested links, outside paths a
  writeFileSync(f.file,jsonl([{...f.rows[0],payload:{id:randomUUID(),cwd:f.directory}},...f.rows.slice(1)]));await assert.rejects(f.read(),/来源已变化/);
  writeFileSync(f.file,jsonl([{...f.rows[0],payload:{id:f.id,cwd:join(f.directory,'different')}},...f.rows.slice(1)]));await assert.rejects(f.read(),/目录不一致/);
 });
-test('runtime metadata and internal agent messages never become visible history, while commentary and tools remain exact',async t=>{
+test('runtime metadata and internal agent messages never become visible history, and only the question and final answer remain',async t=>{
  const f=fixture(t),rows=[f.rows[0],...['world_state','token_usage_record','inter_agent_communication_metadata'].map(type=>({type,payload:{secret:'INTERNAL_DATA'}})),...['additional_tools','configuration_update','agent_message','reasoning'].map(type=>({type:'response_item',payload:{type,content:'INTERNAL_DATA'}})),{type:'response_item',payload:{type:'message',role:'developer',content:[{type:'input_text',text:'INTERNAL_DATA'}]}},...f.rows.slice(1),{type:'response_item',payload:{type:'message',role:'assistant',channel:'commentary',content:[{type:'output_text',text:'Visible progress'}]}},{type:'response_item',payload:{type:'custom_tool_call',call_id:'c',name:'tool',input:'Exact arguments'}},{type:'response_item',payload:{type:'custom_tool_call_output',call_id:'c',output:'Exact tool result'}}];
  writeFileSync(f.file+'.zst',zstdCompressSync(jsonl(rows)));const result=await f.read();
- assert.doesNotMatch(JSON.stringify(result),/INTERNAL_DATA/);assert.deepEqual(result.messages.map(m=>m.content),['Visible question','Visible answer','Visible progress','Exact arguments','Exact tool result']);
- assert.deepEqual(result.messages,parseConversation(jsonl(rows),'codex',{channels:true}).messages);
+ assert.doesNotMatch(JSON.stringify(result),/INTERNAL_DATA/);assert.deepEqual(result.messages.map(m=>m.content),['Visible question','Visible answer']);
+ assert.deepEqual(result.messages,parseConversation(jsonl(rows),'codex',{channels:true,conclusionsOnly:true}).messages);
 });
 test('streaming supports records larger than the old 64 MiB file cap without retaining repeated world snapshots',async t=>{
  const f=fixture(t),fd=openSync(f.file,'w'),metadata=JSON.stringify({type:'world_state',payload:'x'.repeat(1024*1024)})+'\n';

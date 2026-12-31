@@ -68,6 +68,9 @@ async function refresh(render=true){applyState(await api(statePath),render);}
 let checkingState=false;
 function canRefreshView(){
  if(taskFlowView.busy())return false;
+ // Replacing a conversation form or open project group would discard the
+ // current selections and interrupt a running restore.
+ if(page==='conversations'&&$('[data-conversation-view="detail"], #personal-conversations details[open], .conversation-browser-dialog[open]'))return false;
  if(document.hidden||$('#modal').open||document.activeElement?.matches('input,textarea,select,[contenteditable]'))return false;
  return !Array.from(document.querySelectorAll('#app form input,#app form textarea,#app form select')).some(field=>{
   if(field.tagName==='SELECT')return field.selectedIndex!==Math.max(0,Array.from(field.options).findIndex(option=>option.defaultSelected));
@@ -175,7 +178,7 @@ async function uploadFiles(form,target){
 }
 function accountForm(account){formModal(account?uiText('编辑账号'):uiText('创建账号'),uiText('账号类型决定权限；职责角色在各项目中单独添加。新账号须设置独立密码。'),'managed-account',(account?("<div class=\"notice\">"+uiText("账号："))+esc(account.username)+'</div>':field(uiText('登录账号'),'username')+field(uiText('初始密码（8–128 位）'),'password','','password'))+field(uiText('姓名'),'name',account?.name||'')+select(uiText('账号类型'),'accountType',Object.entries(accountTypeNames),userType(account)),'data-user="'+(account?.id||'')+'"');}
 function content(p){
- if(page==='conversations'){queueMicrotask(()=>loadPersonalConversations($('#personal-conversations')));return head(uiText('我的对话'),uiText('个人聊天与可见过程，跨 Agent、跨电脑恢复。'))+'<section id="personal-conversations" aria-live="polite"></section>';}
+ if(page==='conversations'){queueMicrotask(()=>loadPersonalConversations($('#personal-conversations')));return head(uiText('我的对话'),uiText('保存问答，换 Agent 或电脑后继续。'))+'<section id="personal-conversations" aria-live="polite"></section>';}
  if(page==='all-tasks')return allTasks();
  if(page==='team')return members(p);
  if(page==='admin')return management();
@@ -381,23 +384,29 @@ function loadTaskConversations(pid,tid,container){
  async function index(offset=0){
   container.textContent=label('正在读取聊天历史…','Loading chat history…');
   const result=await api(base+'?offset='+offset);if(!container.isConnected)return;container.replaceChildren();
-  const hint=document.createElement('p');hint.className='small muted';hint.textContent=label('已同步的聊天原文随任务保留，可供新的对话或 Agent 接续工作。','Synced conversations stay with the task for another conversation or agent to continue.');container.append(hint);
+  const hint=document.createElement('p');hint.className='small muted';hint.textContent=label('任务对话只同步用户问题和每轮最终答复，跳过中间进度、工具调用和输出。旧存档仍可查看原始记录。','Task conversations sync your questions and each turn’s final answer. Progress updates, tool calls and output are skipped. Original records remain available in older archives.');container.append(hint);
   if(!result.conversations.length){const empty=document.createElement('p');empty.textContent=label('尚无聊天记录。在已接入的 Agent 中指定本任务及会话记录文件，即可开始同步。','No conversations yet. Ask your connected agent to sync a conversation file to this task.');container.append(empty);}
-  for(const session of result.conversations){const row=document.createElement('article');row.className='report';const heading=document.createElement('p');heading.textContent=(session.title||session.agent)+' · '+session.count+label(' 条',' records')+' · '+date(session.updatedAt);row.append(heading,button(label('查看原文','Read conversation'),()=>read(session)),button(label('导入到 Agent','Import to agent'),()=>importView(session)),button(label('导出 JSONL','Export JSONL'),()=>download(session)),button(label('导出恢复包','Export recovery package'),()=>{const link=document.createElement('a');link.href='/api'+base+'/'+encodeURIComponent(session.id)+'/export';link.download='agentsync-conversation-'+session.id+'.json';link.click();}));const remove=button(label('删除对话','Delete conversation'),async()=>{if(!confirm(label('删除任务对话“','Delete task conversation “')+(session.title||session.agent)+label('”？此操作不可撤销，并停止原绑定自动补传。不会删除个人对话、来源文件或已导入的 Agent 会话。','”? This cannot be undone and stops automatic uploads for this binding. Personal histories, source files and imported agent sessions are kept.')))return;await api(base+'/'+encodeURIComponent(session.id),'DELETE',{confirm:session.id});await index();});remove.className='btn danger sm';row.append(remove);container.append(row);}
+  for(const session of result.conversations){const row=document.createElement('article');row.className='report';const heading=document.createElement('p');heading.textContent=(session.title||session.agent)+' · '+session.count+label(' 条',' records')+' · '+date(session.updatedAt);row.append(heading,button(label('查看对话','Read conversation'),()=>read(session)),button(label('导入到 Agent','Import to agent'),()=>importView(session)),button(label('导出 JSONL','Export JSONL'),()=>download(session)),button(label('导出恢复包','Export recovery package'),()=>{const link=document.createElement('a');link.href='/api'+base+'/'+encodeURIComponent(session.id)+'/export';link.download='agentsync-conversation-'+session.id+'.json';link.click();}));const remove=button(label('删除对话','Delete conversation'),async()=>{if(!confirm(label('删除任务对话“','Delete task conversation “')+(session.title||session.agent)+label('”？此操作不可撤销，并停止原绑定自动补传。不会删除个人对话、来源文件或已导入的 Agent 会话。','”? This cannot be undone and stops automatic uploads for this binding. Personal histories, source files and imported agent sessions are kept.')))return;await api(base+'/'+encodeURIComponent(session.id),'DELETE',{confirm:session.id});await index();});remove.className='btn danger sm';row.append(remove);container.append(row);}
   if(offset)container.append(button(label('上一页','Previous'),()=>index(Math.max(0,offset-20))));
   if(result.nextOffset!==null)container.append(button(label('下一页','Next'),()=>index(result.nextOffset)));
   container.append(button(label('刷新','Refresh'),()=>index()));
  }
- async function read(session,offset=0,through){
-  const result=await api(base+'/'+encodeURIComponent(session.id)+'?offset='+offset+(through!==undefined?'&through='+through:''));if(!container.isConnected)return;
-  container.replaceChildren(button(label('返回会话列表','Back to conversations'),()=>index()));
-  for(const message of result.messages){const row=document.createElement('article');row.className='report';const heading=document.createElement('strong');heading.textContent=(message.sequence+1)+' · '+message.role+' · '+(message.channel==='commentary'?label('过程说明','Progress update'):message.kind)+(message.name?' · '+message.name:'')+(message.parts?' · '+(message.part+1)+'/'+message.parts:'');const body=document.createElement('pre');body.className='markdown';body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';body.textContent=message.content;row.append(heading,body);container.append(row);}
-  if(offset)container.append(button(label('从开头读取','Read from start'),()=>read(session,0,result.through)));
-  if(result.nextOffset!==null)container.append(button(label('继续读取','Continue reading'),()=>read(session,result.nextOffset,result.through)));
+ function historyPath(session,offset,through,original){
+  return base+'/'+encodeURIComponent(session.id)+'?offset='+offset+(through!==undefined?'&through='+through:'')+(original?'':'&conclusions=1');
  }
- async function download(session){
+ async function read(session,offset=0,through,original=false){
+  const result=await api(historyPath(session,offset,through,original));if(!container.isConnected)return;
+  container.replaceChildren(button(label('返回会话列表','Back to conversations'),()=>index()));
+  if(original||session.count>result.through||!result.messages.length)container.append(button(original?label('只看问答','Show questions and answers'):label('查看原始记录','View original records'),()=>read(session,0,undefined,!original)));
+  if(!result.messages.length)container.append(document.createTextNode(label('这份记录中没有问答。','No questions or answers in this record.')));
+  for(const message of result.messages){const row=document.createElement('article');row.className='report';const heading=document.createElement('strong');heading.textContent=(message.sequence+1)+' · '+message.role+' · '+(message.channel==='commentary'?label('过程说明','Progress update'):message.kind)+(message.name?' · '+message.name:'')+(message.parts?' · '+(message.part+1)+'/'+message.parts:'');const body=document.createElement('pre');body.className='markdown';body.style.whiteSpace='pre-wrap';body.style.overflowWrap='anywhere';body.textContent=message.content;row.append(heading,body);container.append(row);}
+  if(offset)container.append(button(label('从开头读取','Read from start'),()=>read(session,0,result.through,original)));
+  if(result.nextOffset!==null)container.append(button(label('继续读取','Continue reading'),()=>read(session,result.nextOffset,result.through,original)));
+ }
+ async function download(session,original=true){
   const lines=[];let offset=0,through;
-  do{const result=await api(base+'/'+encodeURIComponent(session.id)+'?offset='+offset+(through!==undefined?'&through='+through:''));through=result.through;lines.push(...result.messages.map(({sequence,...message})=>JSON.stringify(message)+'\n'));offset=result.nextOffset;}while(offset!==null);
+  do{const result=await api(historyPath(session,offset,through,original));through=result.through;lines.push(...result.messages.map(({sequence,...message})=>JSON.stringify(message)+'\n'));offset=result.nextOffset;}while(offset!==null);
+  if(!lines.length)throw Error(label('这份记录中没有可导出的问答。','No questions or answers to export.'));
   const url=URL.createObjectURL(new Blob(lines,{type:'application/x-ndjson;charset=utf-8'})),link=document.createElement('a');link.href=url;link.download='conversation-'+session.id+'.jsonl';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  }
  function importView(session){
@@ -405,7 +414,7 @@ function loadTaskConversations(pid,tid,container){
   const heading=document.createElement('h3');heading.textContent=label('导入到 Agent','Import to agent');
   const target=document.createElement('select');target.setAttribute('aria-label',label('目标 Agent','Target agent'));
   const native=['Codex','Claude Code','DeepSeek Harness'];
-  for(const name of ['Codex','Claude Code','DeepSeek Harness','ChatGPT','本地模型','自定义']){const option=document.createElement('option');option.value=name;option.textContent=name+' · '+(native.includes(name)?label('原生会话','Native session'):label('完整记录包','Full transcript package'));target.append(option);}
+  for(const name of ['Codex','Claude Code','DeepSeek Harness','ChatGPT','本地模型','自定义']){const option=document.createElement('option');option.value=name;option.textContent=name+' · '+(native.includes(name)?label('原生会话','Native session'):label('问答记录包','Q&A package'));target.append(option);}
   const note=document.createElement('p');note.className='small muted';
   const copies=document.createElement('select');copies.setAttribute('aria-label',label('本机项目副本','Local project copy'));
   for(const copy of data?.checkouts||[]){if(copy.projectId!==pid||copy.ownerId!==data.user.id||copy.deletedAt||data.desktopDevice&&copy.deviceId!==data.desktopDevice.deviceId)continue;const option=document.createElement('option');option.value=copy.id;option.textContent=copy.localPath||copy.label||copy.id;copies.append(option);}
@@ -413,14 +422,14 @@ function loadTaskConversations(pid,tid,container){
   const run=button(label('导入 / 生成记录包','Import / create package'),async()=>{
    if(typeof desktopRpc!=='function'){
     if(native.includes(target.value)){output.textContent=label('请使用 AgentSync 桌面端导入，或在已接入的 Agent 中调用：\n','Use the AgentSync desktop app, or call this tool from a connected agent:\n')+'import_task_conversation '+JSON.stringify({taskId:tid,conversationId:session.id,target:target.value});return;}
-    await download(session);output.textContent=label('完整 JSONL 已下载。请将文件上传给目标 Agent，并说明继续此任务。支持 AgentSync MCP 的工具还可调用 resume_task 恢复任务。','Full JSONL downloaded. Attach it to your target agent and ask to continue this task. Connected agents can also call resume_task.');return;
+    await download(session,false);output.textContent=label('问答 JSONL 已下载。将文件上传给目标 Agent 后即可继续此任务。支持 AgentSync MCP 的工具还可调用 resume_task 恢复任务。','Q&A JSONL downloaded. Attach it to the target agent to continue this task. Connected agents can also call resume_task.');return;
    }
    if(!copies.value)throw Error(label('请先通过一键项目接入连接本机副本。','Connect a local project copy first.'));
-   output.textContent=label('正在读取完整历史并导入…','Reading and importing full history…');
-   try{const result=await desktopRpc('import-conversation',{projectId:pid,taskId:tid,conversationId:session.id,target:target.value,checkoutId:copies.value});output.textContent=result.message+'\n\n'+label('目标目录：','Directory: ')+result.directory+(result.resumeCommand?'\n'+result.resumeCommand:'')+'\n\n'+label('完整原文：','Full transcript: ')+result.transcript+'\n'+result.markdown+'\n\n'+result.handoff;}
+   output.textContent=label('正在导入问答…','Importing questions and answers…');
+   try{const result=await desktopRpc('import-conversation',{projectId:pid,taskId:tid,conversationId:session.id,target:target.value,checkoutId:copies.value});output.textContent=result.message+'\n\n'+label('目标目录：','Directory: ')+result.directory+(result.resumeCommand?'\n'+result.resumeCommand:'')+'\n\n'+label('问答记录：','Questions and answers: ')+result.transcript+'\n'+result.markdown+'\n\n'+result.handoff;}
    catch(error){output.textContent=error.message;throw error;}
   });
-  function explain(){note.textContent=native.includes(target.value)?label('导入为独立历史会话，保留问答原文；工具调用以历史文字展示。重复导入同一快照会复用结果，新增历史会另建会话。','Creates a separate session with original messages and inert tool history. The same snapshot is reused; new history creates another session.'):label('此类工具没有统一的原生会话写入接口。生成完整记录文件和接续说明，供上传或读取；不会自动出现在它的原生聊天列表。','These tools have no shared native session import API. Full records and continuation instructions are provided for upload or reading; their native sidebar is not modified.');}
+  function explain(){note.textContent=native.includes(target.value)?label('只导入用户问题和每轮最终答复，跳过中间进度、工具调用和输出。重复导入相同问答会复用已有会话。','Imports your questions and each turn’s final answer. Progress updates, tool calls and output are skipped. Importing the same history again reuses the session.'):label('只生成问答记录，供你上传到目标 Agent。该工具不会自动在侧栏中创建会话。','Creates a file containing questions and final answers to upload to your agent. This option does not add a conversation to its sidebar.');}
   target.addEventListener('change',explain);explain();container.append(heading,target,note);if(typeof desktopRpc==='function')container.append(copies);container.append(run,output);
  }
  return index().catch(error=>{if(container.isConnected)container.textContent=error.message;});

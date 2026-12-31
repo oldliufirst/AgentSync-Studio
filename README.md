@@ -6,12 +6,12 @@
 
 [快速开始](#快速开始) · [团队升级](#团队升级) · [MCP 使用与排查](#mcp-使用与排查) · [MIT 许可](LICENSE)
 
-## [v0.0.24 发布说明](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.24)
+## [v0.0.25 发布说明](https://github.com/oldliufirst/AgentSync-Studio/releases/tag/v0.0.25)
 
-[Windows x64 安装包](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.24/AgentSyncSetup-0.0.24-win-x64.exe) · [后端 ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.24/AgentSync-Backend-0.0.24.zip) · [更新脚本](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.24/Update-Server.ps1) · [SHA-256 校验值](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.24/SHA256SUMS.txt)
+[Windows x64 安装包](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.25/AgentSyncSetup-0.0.25-win-x64.exe) · [后端 ZIP](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.25/AgentSync-Backend-0.0.25.zip) · [更新脚本](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.25/Update-Server.ps1) · [SHA-256 校验值](https://github.com/oldliufirst/AgentSync-Studio/releases/download/v0.0.25/SHA256SUMS.txt)
 
-- 从“我的对话”将 Codex 对话恢复到 DeepSeek Harness，或将 DeepSeek 对话恢复到 Codex。历史工具调用和结果以文字保留。
-- 修复 DeepSeek 本机列表的标题读取和搜索。新恢复的对话会登记到项目历史并缓存标题，多次迁移只保留一个 AgentSync 后缀。
+- 上传与恢复保留用户问题和每轮最终答复，跳过命令输出、工具调用和中间进度。旧存档仍可查看原始记录。
+- DeepSeek Harness 会为已验证的旧导入补齐缺失的侧栏标题缓存，并跳过已处理的导入文件。
 - 升级后在“读取本机对话”中选择 DeepSeek Harness 并刷新一次，再完全退出并重新打开 Harness 以加载新版插件。
 
 ## 快速开始
@@ -23,7 +23,7 @@ Windows 客户端和后端都支持简体中文和英文。已有团队请先看
 在服务器上安装 **Node.js 24 或以上版本**。下载上方安装包、后端 ZIP 和校验文件。在下载目录运行以下命令，逐项比对文件名和 SHA-256，再将 ZIP 完整解压到可写目录。无需运行 `npm install`。
 
 ~~~powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.24.zip','AgentSyncSetup-0.0.24-win-x64.exe'
+Get-FileHash -Algorithm SHA256 -LiteralPath 'AgentSync-Backend-0.0.25.zip','AgentSyncSetup-0.0.25-win-x64.exe'
 Get-Content -LiteralPath 'SHA256SUMS.txt'
 ~~~
 
@@ -168,17 +168,17 @@ Codex 通过工作区 `.codex/config.toml` 启动客户端自带的 Node，插�
 ./Update-Server.ps1 -Check
 
 # 更新到指定版本，按需重启运行中的 Windows 后端
-./Update-Server.ps1 -Version 0.0.24
+./Update-Server.ps1 -Version 0.0.25
 ~~~
 
-省略 `-Version 0.0.24` 可升级到最新正式版，自定义端口时加 `-Port 端口号`。脚本默认检查 4310，拒绝降级。较早的内部预览版可能版本号更高，请在独立目录验证。原版 0.0.4 ZIP 用户需先停服，用修订版后端包覆盖程序文件，保留 `data` 和 `artifacts`，以支持平滑停止。
+省略 `-Version 0.0.25` 可升级到最新正式版，自定义端口时加 `-Port 端口号`。脚本默认检查 4310，拒绝降级。较早的内部预览版可能版本号更高，请在独立目录验证。原版 0.0.4 ZIP 用户需先停服，用修订版后端包覆盖程序文件，保留 `data` 和 `artifacts`，以支持平滑停止。
 
 - Git 源码部署要求工作区干净，按官方版本标签快进。解压包部署会先在 `artifacts/server-update-*/previous` 备份即将覆盖的文件。两种方式都保留 `data`。
 - 脚本校验 GitHub 正式版附件的 SHA256，将同版本 Windows 安装包放到服务端。版本已一致时也能补齐缺失的安装包。
 - Windows 下，脚本会核对当前目录、监听进程和运行版本。文件更新成功或进程仍在运行旧版时，会按原来的本机或局域网模式在后台重启，并校验服务版本和客户端安装包。重复执行不会重启已同步的服务。重启会短暂中断连接，请在维护窗口操作。进程号和日志位于 `data/deployment`。
 - 如果旧版以相对路径启动且没有进程记录，或无法核实服务身份，请先手动停服。非 Windows 系统也请先停服。原先未运行的服务不会自动启动，请按原方式执行 `node server.mjs` 或 `node scripts/serve-team.mjs 局域网IPv4地址`。
 
-手动部署时，将 `AgentSyncSetup-0.0.24-win-x64.exe` 放到后端的 `artifacts/desktop-0.0.24/` 下。通过 `/api/client/desktop-release` 查看安装包版本和摘要，通过 `/api/client/desktop-download` 下载安装包。缺少安装包时，其他业务 API 仍可使用。
+手动部署时，将 `AgentSyncSetup-0.0.25-win-x64.exe` 放到后端的 `artifacts/desktop-0.0.25/` 下。通过 `/api/client/desktop-release` 查看安装包版本和摘要，通过 `/api/client/desktop-download` 下载安装包。缺少安装包时，其他业务 API 仍可使用。
 
 Windows 本机 MCP 凭据由当前 Windows 用户的 DPAPI 保护。默认私有目录的旧凭据在新版首次读取时迁移。请先更新共用同一凭据的客户端，再重新加载 MCP。修改密码会撤销原 MCP 令牌。
 

@@ -28,7 +28,7 @@ async function desktopConversationChoices(form,{more=false,resetTask=false}={}){
  const packageOption=[...fields.conversationFormat.options].find(option=>option.value==='package');packageOption.disabled=action==='sync';if(action==='sync'&&fields.conversationFormat.value==='package')fields.conversationFormat.value='codex';
  if(resetTask)fields.conversationTask.value='';
  if(!more){fields.conversationId.replaceChildren(new Option(text('请选择对话','Choose a conversation'),''));state.nextOffset=null;next.hidden=true;}
- if(!['sync','restore'].includes(action)){status.textContent=text('个人与任务记录分开保存。只处理你选择的对话，不扫描其他记录。','Personal and task histories stay separate. Only selected conversations are processed.');return;}
+ if(!['sync','restore'].includes(action)){status.textContent=action==='file'?text('仅恢复所选文件中的用户问题和每轮最终答复，跳过工具调用、输出和中间进度。','Restores only your questions and each turn’s final answer from the selected file, skipping tool calls, output and progress updates.'):text('个人与任务记录分开保存。只处理你选择的对话，不扫描其他记录。','Personal and task histories stay separate. Only selected conversations are processed.');return;}
  state.loading=true;status.textContent=text('正在读取有权限的任务与对话…','Loading accessible tasks and conversations…');
  try{
   const result=await desktopRpc('conversation-options',{projectId:fields.projectId.value,scope,action,...(scope==='task'&&fields.conversationTask.value?{taskId:fields.conversationTask.value}:{}),offset:more?state.nextOffset:0});
@@ -36,13 +36,13 @@ async function desktopConversationChoices(form,{more=false,resetTask=false}={}){
   const selected=fields.conversationTask.value;fields.conversationTask.replaceChildren(new Option(text('请选择任务','Choose a task'),''),...result.tasks.map(task=>new Option((task.number?task.number+' · ':'')+task.title,task.id)));fields.conversationTask.value=selected;
   if(!more)fields.conversationId.replaceChildren(new Option(text('请选择对话','Choose a conversation'),''));
   fields.conversationId.append(...result.conversations.map(item=>new Option((item.title||item.agent)+' · '+item.count+text(' 条',' records'),item.id)));state.nextOffset=result.nextOffset;next.hidden=result.nextOffset===null;
-  status.textContent=action==='sync'?text('只上传所选文件。个人对话无需任务；任务对话只能写入本人负责的任务。','Only the selected file is uploaded. Personal history needs no task; task history requires your assignment.'):text('恢复到上方选择的 Agent。工具过程保留为历史文字；ChatGPT、本地模型、自定义生成完整记录包。','Restores to the selected agent. Tool history remains inert text; ChatGPT, local and custom tools receive full packages.');
+  status.textContent=action==='sync'?text('只上传用户问题和每轮最终答复，跳过工具调用、输出和中间进度。个人对话无需任务。任务对话只能写入本人负责的任务。','Uploads only your questions and each turn’s final answer, skipping tool calls, output and progress updates. Personal history requires no task. Only assigned tasks accept uploads.'):text('只恢复用户问题和每轮最终答复，跳过工具调用、输出和中间进度。ChatGPT、本地模型和自定义工具可使用问答记录包。','Restores only your questions and each turn’s final answer, skipping tool calls, output and progress updates. ChatGPT, local models and custom tools receive a Q&A package.');
  }catch(error){if(generation===state.generation){state.error=error.message;status.textContent=error.message;}}
  finally{if(generation===state.generation)state.loading=false;}
 }
 function desktopConversationResult(result){
  if(!result||result.action==='none')return '';
- return `<section class="resource"><h3>${desktopChatText('对话处理结果','Conversation result')}</h3><p>${esc(result.message)}</p>${result.resumeCommand?'<pre class="code-block">'+esc(result.resumeCommand)+'</pre>':''}${result.recoveryFile?'<p>'+desktopChatText('完整恢复包：','Recovery package: ')+'</p><pre class="code-block">'+esc(result.recoveryFile)+'</pre>':''}${result.handoff?'<details><summary>'+desktopChatText('接续说明','Continuation instructions')+'</summary><pre class="code-block">'+esc(result.handoff)+'</pre></details>':''}</section>`;
+ return `<section class="resource"><h3>${desktopChatText('对话处理结果','Conversation result')}</h3><p>${esc(result.message)}</p>${result.resumeCommand?'<pre class="code-block">'+esc(result.resumeCommand)+'</pre>':''}${result.recoveryFile?'<p>'+desktopChatText('问答恢复包','Q&A recovery package')+'</p><pre class="code-block">'+esc(result.recoveryFile)+'</pre>':''}${result.handoff?'<details><summary>'+desktopChatText('接续说明','Continuation instructions')+'</summary><pre class="code-block">'+esc(result.handoff)+'</pre></details>':''}</section>`;
 }
 document.addEventListener('change',event=>{const form=event.target.closest('[data-desktop-form=setup]');if(form&&['projectId','conversationAction','conversationScope','conversationTask'].includes(event.target.name))desktopConversationChoices(form,{resetTask:event.target.name==='projectId'||event.target.name==='conversationAction'});});
 document.addEventListener('click',async event=>{
