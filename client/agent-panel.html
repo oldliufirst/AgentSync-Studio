@@ -1,7 +1,8 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AgentSync 项目助手</title><style>
 :root{color-scheme:light dark;font:14px system-ui,sans-serif;color:var(--color-text-primary,light-dark(#24314b,#e9eefb));background:var(--color-background-primary,light-dark(#fff,#192133))}*{box-sizing:border-box;overflow-wrap:anywhere}body{margin:0;padding:18px;min-width:260px}h1{font-size:19px;margin:0 0 5px}h2{font-size:16px;margin:0 0 10px}p{line-height:1.65;margin:8px 0}.muted{color:var(--color-text-secondary,light-dark(#75829b,#a6b4ce));font-size:12px}.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}button,input,select{font:inherit;border:1px solid var(--color-border-primary,light-dark(#dce3f2,#46516a));border-radius:7px;padding:8px 11px;background:var(--color-background-primary,light-dark(#fff,#192133));color:inherit}button{cursor:pointer}.primary{background:#465cf5;color:white;border-color:#465cf5}button:disabled{opacity:.5;cursor:wait}input{flex:1;min-width:140px}select{max-width:100%;min-width:100px}.card{padding:14px;margin:14px 0;border:1px solid var(--color-border-primary,light-dark(#e1e7f2,#46516a));border-radius:10px}.tasks{display:grid;gap:8px}.task{display:flex;justify-content:space-between;text-align:left;width:100%;gap:10px}.selected{border-color:#6878fc;background:light-dark(#f1f3ff,#253159)}.badge{border-radius:5px;background:light-dark(#eef1fb,#34415d);padding:3px 7px;font-size:12px;white-space:nowrap}pre{white-space:pre-wrap;font:13px/1.65 system-ui;margin:8px 0}.error{color:light-dark(#bc263e,#ff9ca9)}.notice{background:light-dark(#f3f5ff,#253159);padding:10px;border-radius:6px}details{margin-top:10px}ul{padding-left:20px}.empty{padding:20px 0;text-align:center}.header{justify-content:space-between}#message{min-height:20px}label{display:block;margin:12px 0 6px}
-</style></head><body><div class="row header"><div><h1>AgentSync 项目助手</h1><div class="muted">账号 · 当前任务 · 进度 · 本地总结</div></div><div class="row"><button id="language" type="button">English</button><button id="refresh" disabled>刷新状态</button><button id="update-workspace" disabled>更新工作区</button><button id="update-plugin" disabled>更新当前插件</button></div></div><p id="message" class="muted">正在连接 Agent。若客户端不支持交互面板，可直接调用 resume_task / select_task。</p><main id="content"></main><script>
+</style></head><body><div class="row header"><div><h1>AgentSync 项目助手</h1><div class="muted">账号 · 当前任务 · 进度 · 本地总结</div></div><div class="row"><button id="language" type="button">English</button><button id="refresh" disabled>刷新状态</button><button id="update-workspace" disabled>更新工作区</button><button id="update-plugin" disabled>更新当前插件</button></div></div><p id="message" class="muted">正在连接 Agent。若客户端不支持交互面板，可直接调用 resume_task / select_task。</p><details id="conversations-panel" class="card"><summary id="conversations-label">本机对话 · 勾选上传</summary><div id="conversation-browser"></div></details><main id="content"></main><!-- conversation-browser --><script>
 const englishLabels = {
+  "本机对话 · 勾选上传": "Local conversations · Select and upload",
   "此面板由支持 MCP Apps 的 Agent 加载。请从网站“Agent 插件”完成连接。": "Open this panel in an agent with MCP Apps support. Connect the project from the desktop app first.",
   "AgentSync 项目助手": "AgentSync Project Assistant",
   "面板已关闭": "Panel closed",
@@ -68,7 +69,7 @@ const englishLabels = {
 let panelLanguage = /^zh/i.test(navigator.language) ? 'zh-CN' : 'en';
 try { panelLanguage = localStorage.getItem('agentsync-panel-language') || panelLanguage; } catch {}
 function uiText(label){return panelLanguage==='en' ? englishLabels[label] ?? label : label;}
-const headerLabels = [...document.querySelectorAll('title,h1,.header .muted,.header button:not(#language),#message')].map(element=>[element,element.textContent]);
+const headerLabels = [...document.querySelectorAll('title,h1,.header .muted,.header button:not(#language),#message,#conversations-label')].map(element=>[element,element.textContent]);
 function translatePanel(){
  document.documentElement.lang=panelLanguage;
  document.querySelector('#language').textContent=panelLanguage==='en'?'简体中文':'English';
@@ -79,6 +80,7 @@ document.querySelector('#language').onclick=()=>{
  panelLanguage=panelLanguage==='en'?'zh-CN':'en';
  try{localStorage.setItem('agentsync-panel-language',panelLanguage);}catch{}
  translatePanel();Object.assign(statuses,translatedStatuses());Object.assign(types,translatedTypes());
+ conversationBrowser?.dispose();conversationBrowser=null;$('conversation-browser').innerHTML='';
  if(view){render(view);message('');}else if(window.parent===window)message(uiText('此面板由支持 MCP Apps 的 Agent 加载。请从网站“Agent 插件”完成连接。'));
 };
 
@@ -87,12 +89,21 @@ const translatedStatuses=()=>({todo:uiText('待开始'),active:uiText('进行中
 const statuses=translatedStatuses(), types=translatedTypes();
 let view=null,projectId=null,busy=false,ready=false,sequence=0,timer=null,disposed=false,hostOrigin='*';const pending=new Map();
 function send(method,params={},id){window.parent.postMessage({jsonrpc:'2.0',...(id!==undefined?{id}:{}),method,params},hostOrigin);}
-function request(method,params={}){return new Promise((resolve,reject)=>{const id='agentsync-'+(++sequence),timeout=setTimeout(()=>{pending.delete(id);reject(Error(uiText('Agent 未响应；请刷新连接或直接调用 MCP 工具。')));},15000);pending.set(id,{resolve,reject,timeout});send(method,params,id);});}
+function request(method,params={},timeoutMs=15000){return new Promise((resolve,reject)=>{const id='agentsync-'+(++sequence),timeout=setTimeout(()=>{pending.delete(id);reject(Error(uiText('Agent 未响应；请刷新连接或直接调用 MCP 工具。')));},timeoutMs);pending.set(id,{resolve,reject,timeout});send(method,params,id);});}
 function message(text,error=false){$('message').textContent=text;$('message').className=error?'error':'muted';}
 function resultValue(result){if(result.isError)throw Error(result.content?.[0]?.text||uiText('操作失败'));return result.structuredContent||JSON.parse(result.content?.find(item=>item.type==='text')?.text||'{}');}
-async function tool(name,args){return resultValue(await request('tools/call',{name,arguments:args}));}
+async function tool(name,args){return resultValue(await request('tools/call',{name,arguments:args},name==='upload_agent_conversation'?20*60000:name==='list_agent_conversations'?90000:15000));}
+let conversationBrowser=null;
+function updateConversationContext(){
+ if(!$('conversations-panel').open)return;
+ if(!view?.connection?.localNodes){conversationBrowser?.dispose();conversationBrowser=null;$('conversation-browser').textContent=panelLanguage==='en'?'Local conversation reading requires a local project MCP connection. You can also use AgentSync desktop → Agent plugins → Local conversations.':'读取本机对话需要连接本机项目 MCP，也可在 AgentSync 桌面端的“Agent 插件 → 本机对话”操作。';return;}
+ const context={identity:view.account.id+'|'+view.project.id,account:view.account.name,directory:view.connection.agentDirectory,tasks:view.tasks};
+ if(conversationBrowser){conversationBrowser.setContext(context);return;}
+ conversationBrowser=createConversationBrowser($('conversation-browser'),{context,language:()=>panelLanguage,call:tool});conversationBrowser.load();
+}
+$('conversations-panel').addEventListener('toggle',updateConversationContext);
 function render(data){
- view=data;if(data.project)projectId=data.project.id;
+ view=data;if(data.project)projectId=data.project.id;updateConversationContext();
  if(data.selectionRequired&&!data.project){$('content').innerHTML=("<label for=\"projects\">"+uiText("选择项目")+"</label><select id=\"projects\"><option value=\"\">"+uiText("请选择项目")+"</option>")+(data.projects||[]).map(project=>'<option value="'+esc(project.id)+'">'+esc(project.name)+'</option>').join('')+("</select><p class=\"muted\">"+uiText("选择项目后查看本人任务。没有项目时请联系管理员添加成员。")+"</p>");return;}
  if(!data.project)return;
  const active=data.activeTask,local=data.local,pendingNodes=local?.pendingNodes||[];$('update-workspace').disabled=false;$('update-plugin').disabled=!data.connection?.localNodes;$('update-plugin').title=data.connection?.localNodes?uiText('更新当前账号项目插件'):uiText('请先连接本机项目 MCP');
@@ -109,7 +120,7 @@ function render(data){
  ("<p class=\"muted\">"+uiText("待接收交接："))+(data.handovers?.pendingIncoming?.length||0)+uiText(' · 检查时间：')+esc(new Date(data.checkedAt).toLocaleTimeString())+("<br>"+uiText("状态按账号和项目权限检查；完成需管理人员验收。")+"</p>");
 }
 async function updateContext(data){try{await request('ui/update-model-context',{content:[{type:'text',text:uiText('AgentSync 当前任务实时上下文：')+JSON.stringify(data)}]});}catch{message(uiText('已刷新任务。客户端未接受上下文更新时，请让 Agent 调用 resume_task。'));}}
-async function refresh(push=false){if(!ready||busy||disposed)return;busy=true;$('refresh').disabled=true;try{const data=await tool('get_workspace_overview',{...(projectId?{projectId}:{}),...(view?.contextId?{contextId:view.contextId}:{})});render(data);message(data.changed?uiText('任务有更新，已读取最新内容。'):uiText('状态已刷新，本地待提交内容未上传。'));if(push)await updateContext(data);}catch(error){view=null;$('content').innerHTML=("<p class=\"notice\">"+uiText("连接或执行权限已失效，请重新连接并选择任务。")+"</p>");message(error.message,true);}finally{busy=false;$('refresh').disabled=false;}}
+async function refresh(push=false){if(!ready||busy||disposed)return;busy=true;$('refresh').disabled=true;try{const data=await tool('get_workspace_overview',{...(projectId?{projectId}:{}),...(view?.contextId?{contextId:view.contextId}:{})});render(data);message(data.changed?uiText('任务有更新，已读取最新内容。'):uiText('状态已刷新，本地待提交内容未上传。'));if(push)await updateContext(data);}catch(error){view=null;updateConversationContext();$('content').innerHTML=("<p class=\"notice\">"+uiText("连接或执行权限已失效，请重新连接并选择任务。")+"</p>");message(error.message,true);}finally{busy=false;$('refresh').disabled=false;}}
 async function selectTask(selector){if(busy)return;busy=true;try{const data=await tool('select_task',{...(projectId?{projectId}:{}),...(view?.contextId?{contextId:view.contextId}:{}),selector});render(data);message(data.selectionRequired?data.reason:uiText('当前对话已切换任务，其他已打开对话不受影响。'));if(!data.selectionRequired)await updateContext(data);}catch(error){message(error.message,true);}finally{busy=false;}}
 $('refresh').addEventListener('click',()=>refresh(true));
 async function updateCurrent(name){if(!ready||busy||!projectId)return;busy=true;try{const result=await tool(name,{projectId});message(result.message||uiText('更新完成。'));if(result.requiresLocalClient){if(result.launchUrl&&new URL(result.launchUrl).protocol==='agentsync:'){const link=document.createElement('a');link.href=result.launchUrl;link.textContent=uiText(' 打开本机更新入口');$('message').appendChild(link);}return;}busy=false;await refresh(true);message(result.message||uiText('更新完成。'));}catch(error){message(error.message,true);}finally{busy=false;}}
@@ -124,9 +135,9 @@ window.addEventListener('message',event=>{
  if(data.method==='ui/notifications/tool-input')projectId=data.params?.arguments?.projectId||projectId;
  if(data.method==='ui/notifications/tool-result'){try{const value=resultValue(data.params);if(value.project||value.projects)render(value);}catch(error){message(error.message,true);}}
  if(data.method==='ui/notifications/host-context-changed'&&data.params?.theme)document.documentElement.style.colorScheme=data.params.theme;
- if(data.method==='ui/resource-teardown'){disposed=true;clearInterval(timer);for(const item of pending.values()){clearTimeout(item.timeout);item.reject(Error(uiText('面板已关闭')));}pending.clear();window.parent.postMessage({jsonrpc:'2.0',id:data.id,result:{}},hostOrigin);}
+ if(data.method==='ui/resource-teardown'){disposed=true;conversationBrowser?.dispose();clearInterval(timer);for(const item of pending.values()){clearTimeout(item.timeout);item.reject(Error(uiText('面板已关闭')));}pending.clear();window.parent.postMessage({jsonrpc:'2.0',id:data.id,result:{}},hostOrigin);}
 });
-if(window.parent!==window){request('ui/initialize',{appInfo:{name:uiText('AgentSync 项目助手'),version:'0.0.15'},appCapabilities:{availableDisplayModes:['inline']},protocolVersion:'2026-01-26'}).then(result=>{ready=true;if(result.hostContext?.theme)document.documentElement.style.colorScheme=result.hostContext.theme;send('ui/notifications/initialized');$('refresh').disabled=false;refresh();timer=setInterval(()=>{if(document.visibilityState!=='hidden')refresh();},15000);}).catch(error=>message(error.message,true));}else message(uiText('此面板由支持 MCP Apps 的 Agent 加载。请从网站“Agent 插件”完成连接。'));
+if(window.parent!==window){request('ui/initialize',{appInfo:{name:uiText('AgentSync 项目助手'),version:'0.0.16'},appCapabilities:{availableDisplayModes:['inline']},protocolVersion:'2026-01-26'}).then(result=>{ready=true;if(result.hostContext?.theme)document.documentElement.style.colorScheme=result.hostContext.theme;send('ui/notifications/initialized');$('refresh').disabled=false;refresh();timer=setInterval(()=>{if(document.visibilityState!=='hidden')refresh();},15000);}).catch(error=>message(error.message,true));}else message(uiText('此面板由支持 MCP Apps 的 Agent 加载。请从网站“Agent 插件”完成连接。'));
 if(typeof ResizeObserver==='function')new ResizeObserver(()=>{if(ready&&!disposed)send('ui/notifications/size-changed',{height:document.body.scrollHeight});}).observe(document.body);
-window.addEventListener('pagehide',()=>{disposed=true;clearInterval(timer);});
+window.addEventListener('pagehide',()=>{disposed=true;conversationBrowser?.dispose();clearInterval(timer);});
 </script></body></html>

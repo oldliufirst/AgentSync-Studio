@@ -1077,6 +1077,7 @@ return {maxUploadBytes,clientVersion,clientRequirements,mcp:{tokens:state.mcpTok
         persist();const cleanup=cleanFiles({blobs,mirrors});json(res,200,{ok:true,count:removed.length,cleanup});return;
       }
       const t=taskFor(p,route[4]);
+      if(route[5]==='conversations'&&req.method==='POST'&&route.length===7){writable(p,t,user);json(res,200,conversations.append(p,t,user,{...input,conversationId:route[6]}));return;}
       if(route[5]==='conversations'&&req.method==='DELETE'&&route.length===7){json(res,200,conversations.remove(p,t,user,{...input,conversationId:route[6]}));return;}
       if(route[5]==='conversations'&&req.method==='GET'){
         if(route[7]==='export'&&route.length===8){const bundle=conversations.export(p,t,user,route[6]);res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Content-Disposition':'attachment; filename="agentsync-conversation-'+route[6]+'.json"','Cache-Control':'no-store'});res.end(JSON.stringify(bundle));return;}

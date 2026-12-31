@@ -1,4 +1,5 @@
 const studioEnglish = {
+  "本机对话": "Local conversations",
   "连接并预览": "Connect and Preview",
   "自动上报的节点可在任务记录查看；此处可补传失败节点和旧草稿。版本按任务设置提交。": "Automatically reported checkpoints can be viewed in the task record; this can be used to fill in failed checkpoints and old drafts. Versions are submitted according to the task set.",
   "查看本机总结节点": "View this machine 's summary checkpoints",

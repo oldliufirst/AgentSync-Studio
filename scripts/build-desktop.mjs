@@ -16,7 +16,7 @@ buildIcon(join(root,'desktop/AgentSync.ico'));
 mkdirSync(output,{recursive:true});const files=clientSources(root);files['node.exe']=readFileSync(process.execPath);
 for(const name of ['LICENSE','THIRD_PARTY_NOTICES.md','desktop/vendor/LICENSE.txt','desktop/vendor/NOTICE.txt'])files[name]=readFileSync(join(root,name));
 const nativeSources=['AgentSync.cs','StudioLanguage.cs','Installer.cs','NativeUi.cs','NativeBuffers.cs','NativeSharedLayout.cs','StudioForm.cs','ConversationSetup.cs'];
-for(const name of ['desktop/host.mjs','desktop/frontend.js','desktop/frontend.css','desktop/integration-ui.js','desktop/conversation-setup.js'])files[name]=readFileSync(join(root,name));
+for(const name of ['desktop/host.mjs','desktop/frontend.js','desktop/frontend.css','desktop/integration-ui.js','desktop/conversation-setup.js','desktop/conversation-browser.js'])files[name]=readFileSync(join(root,name));
 for(const name of readdirSync(join(root,'public')))if(!['download.html','download-page.js','admin-desktop.js'].includes(name)&&/\.(html|css|js|svg)$/.test(name))files['public/'+name]=readFileSync(join(root,'public',name));
 for(const name of ['Microsoft.Web.WebView2.Core.dll','Microsoft.Web.WebView2.WinForms.dll','WebView2Loader.dll','MicrosoftEdgeWebview2Setup.exe'])files[name]=readFileSync(join(root,'desktop/vendor',name));
 const nativeHash=createHash('sha256');for(const name of nativeSources)nativeHash.update(name).update(readFileSync(join(root,'desktop',name)));
