@@ -153,3 +153,5 @@ Codex 只在官方迁移来源目录生成专用暂存文件，导入并回读�
 格式适配参考 [Codex rollout 格式](https://github.com/openai/codex/blob/main/codex-rs/app-server/tests/common/rollout.rs) 和 [Claude Code 会话记录入口](https://code.claude.com/docs/en/hooks#common-input-fields)。
 
 0.0.20 起，正常项目副本在一键接入或更新后以所选项目根目录作为 Agent 工作目录；accounts/<账号> 仅保存账号资料，原有代码无需移动。MCP、技能、本机对话读取及恢复使用同一入口。已有独立工程的 AIStructure 映射保持原样。旧副本在重新接入前保持原绑定。根目录入口不能被其他账号或项目覆盖；删除本机副本会还原本工具写入的根目录入口文件，保留原配置。若入口文件在安装后被手动修改，更新或删除会指出冲突文件并停止覆盖，避免丢失改动。移除记录仍只删登记。
+
+0.0.21 修复 Codex 本机对话读取：兼容 Windows 带前缀路径、配置目录联接及旧会话 .jsonl.zst 压缩记录。大型记录分段读取，提取可见聊天、进度和工具结果，排除运行元数据及内部 Agent 通信。只读取用户选定的会话，仍核对当前账号、记录目录、会话 ID 和项目目录；原文件不修改。更新后重新读取列表，再上传原先失败项。
