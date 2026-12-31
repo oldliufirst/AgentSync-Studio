@@ -41,7 +41,7 @@ function fixture(conversations){
 test('project UI loads every page, selects only requested conversations and retries failures for the same destination',async()=>{
  const rows=Array.from({length:102},(_,i)=>({id:'c'+i,title:'History '+i,agent:'Codex',count:1,groupProject:{id:i===101?'q':'p',name:i===101?'Other':'Project'}}));
  const f=fixture(rows);await f.page.loadPersonalConversations(f.root);assert.equal(f.requests.length,2);
- const groups=f.root.children.filter(n=>n.tag==='section');assert.equal(groups.length,2);assert.match(groups[0].children[0].textContent,/101/);
+ const groups=f.root.children.filter(n=>n.tag==='details');assert.equal(groups.length,2);assert.match(groups[0].children[0].children[0].textContent,/101/);
  const boxes=descendants(groups[0]).filter(n=>n.type==='checkbox');boxes[1].checked=true;boxes[1].change();boxes[101].checked=true;boxes[101].change();assert.equal(boxes[0].indeterminate,true);
  await button(groups[0],'恢复选中对话').click();
  const copies=descendants(f.root).find(n=>n['aria-label']==='目标工作目录');assert.equal(copies.value,'copy');assert.equal(copies.children.length,2);
@@ -53,10 +53,10 @@ test('project UI loads every page, selects only requested conversations and retr
 test('project select-all stays within its group and stopping leaves unfinished conversations available',async()=>{
  const rows=[{id:'one',title:'One',agent:'Codex',groupProject:{id:'p',name:'Project'}},{id:'two',title:'Two',agent:'Codex',groupProject:{id:'p',name:'Project'}},{id:'other',agent:'Codex'}];
  const f=fixture(rows);await f.page.loadPersonalConversations(f.root);
- const group=f.root.children.find(n=>n.tag==='section'),all=descendants(group).find(n=>n.type==='checkbox');all.checked=true;all.change();
+ const group=f.root.children.find(n=>n.tag==='details'),all=descendants(group).find(n=>n.type==='checkbox');all.checked=true;all.change();
  await button(group,'恢复选中对话').click();const rpc=f.page.desktopRpc;f.page.desktopRpc=async(...args)=>{const result=await rpc(...args);await button(f.root,'停止后续恢复').click();return result;};
  await button(f.root,'开始恢复').click();assert.deepEqual(f.calls.map(c=>c.conversationId),['one']);
  f.page.desktopRpc=rpc;await button(f.root,'开始恢复').click();assert.deepEqual(f.calls.map(c=>c.conversationId),['one','two']);
- await button(f.root,'返回我的对话').click();const again=f.root.children.find(n=>n.tag==='section'),selectAll=descendants(again).find(n=>n.type==='checkbox');selectAll.checked=true;selectAll.change();descendants(again).find(n=>n['aria-label']==='归入项目').value='';await button(again,'归入项目').click();
+ await button(f.root,'返回我的对话').click();const again=f.root.children.find(n=>n.tag==='details'),selectAll=descendants(again).find(n=>n.type==='checkbox');selectAll.checked=true;selectAll.change();descendants(again).find(n=>n['aria-label']==='归入项目').value='';await button(again,'归入项目').click();
  const request=f.requests.find(r=>r.method==='POST');assert.deepEqual(Array.from(request.body.conversationIds),['one','two']);assert.equal(request.body.groupProjectId,null);
 });

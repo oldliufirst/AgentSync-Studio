@@ -1,4 +1,4 @@
-# AgentSync Studio Windows 桌面版 0.0.22
+# AgentSync Studio Windows 桌面版 0.0.23
 
 正常拉取或绑定的项目在一键接入后，Agent 打开用户选择的项目根目录，例如 `D:\GPTProject\GodotProject\AgentMF01`。`accounts/<账号ID>` 继续存放账号资料，不再作为此模式的 Agent 启动目录。接入前的检测和完成窗口显示同一工作目录；本机对话也从这个目录读取。原有独立工程的 AIStructure 映射模式保持不变。
 
@@ -12,7 +12,7 @@ EXE 改回 WebView2 内嵌完整网页，页面 HTML、CSS、JS 随安装包分�
 
 ## 接入已有 GPT 项目（推荐）
 
-1. 运行 `AgentSyncSetup-0.0.22-win-x64.exe`，登录服务器。
+1. 运行 `AgentSyncSetup-0.0.23-win-x64.exe`，登录服务器。
 2. 点击顶部“一键项目接入”，选择平台项目和已有主项目目录。
 3. 默认勾选“仅同步 AIStructure（不拉取版本库）”。此模式不需要 Git、P4、SVN 命令行或仓库在线。
 4. 如需在主项目代码中执行仓库任务，选择该主项目对应的平台版本库；不映射时仅处理协作资料与非仓库任务。多个代码仓库应分别使用其真实工作目录，不将不相关仓库映射到同一目录。

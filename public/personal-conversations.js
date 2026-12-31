@@ -8,6 +8,7 @@ async function loadPersonalConversations(container){
  const choice=(title,items)=>{const node=element('select');node.setAttribute('aria-label',title);for(const [value,text] of items){const option=element('option',text);option.value=value;node.append(option);}return node;};
  const formats=[['package',label('AgentSync 恢复包（.json）','AgentSync recovery package (.json)')],['codex','Codex JSONL'],['claude','Claude Code JSONL'],['agentsync',label('通用 JSONL','Generic JSONL')]];
  const native=['Codex','Claude Code','DeepSeek Harness'];
+ const projectExpansion=new Map();
  const targets=()=>choice(label('目标 Agent','Target agent'),['Codex','Claude Code','DeepSeek Harness','ChatGPT','本地模型','自定义'].map(name=>[name,name+' · '+(native.includes(name)?label('原生会话','Native session'):label('完整记录包','Full transcript package'))]));
  const projectOptions=()=>[['',label('未分组','Ungrouped')],...(data?.projects||[]).filter(project=>!project.deletedAt).map(project=>[project.id,project.name+(project.code?' · '+project.code:'')])];
  function localCopies(){return (data?.checkouts||[]).filter(copy=>copy.ownerId===data.user.id&&!copy.deletedAt&&copy.projectAccessible!==false&&(!data.desktopDevice||copy.deviceId===data.desktopDevice.deviceId));}
@@ -23,8 +24,10 @@ async function loadPersonalConversations(container){
   if(!conversations.length)container.append(element('p',label('还没有个人对话。可选择其他 Agent 的记录文件，或导入之前导出的恢复包。','No personal conversations yet. Choose another agent’s transcript or an exported recovery package.')));
   const groups=new Map();for(const item of conversations){const key=item.groupProject?.id||'';if(!groups.has(key))groups.set(key,{project:item.groupProject,items:[]});groups.get(key).items.push(item);}
   for(const group of groups.values()){
-   const section=element('section');section.className='conversation-project-group';
-   section.append(element('h3',(group.project?.name||label('未分组','Ungrouped'))+' · '+group.items.length+label(' 条对话',' conversations')));
+   const key=group.project?.id||'',section=element('details'),summary=element('summary'),toggleHint=element('span');section.className='conversation-project-group';section.open=projectExpansion.get(key)||false;toggleHint.className='conversation-project-toggle-hint';
+   const updateExpansion=()=>{toggleHint.textContent=section.open?label('收起对话','Collapse conversations'):label('展开对话','Expand conversations');};
+   section.addEventListener('toggle',()=>{if(section.isConnected){projectExpansion.set(key,section.open);updateExpansion();}});updateExpansion();
+   summary.append(element('h3',(group.project?.name||label('未分组','Ungrouped'))+' · '+group.items.length+label(' 条对话',' conversations')),toggleHint);section.append(summary);
    const selection=new Set(),boxes=new Map(),toolbar=element('div'),all=element('input'),allLabel=element('label'),count=element('span');toolbar.className='actions';all.type='checkbox';all.setAttribute('aria-label',label('全选本项目','Select all in this project'));allLabel.append(all,element('span',label('全选本项目','Select all in this project')));
    const chosen=()=>group.items.filter(item=>selection.has(item.id));
    const restore=button(label('恢复选中对话','Restore selected conversations'),()=>restoreView(chosen())),destination=choice(label('归入项目','Group under project'),projectOptions());destination.value=group.project?.id||'';
