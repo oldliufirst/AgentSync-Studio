@@ -62,6 +62,22 @@ test('Harness patch preserves existing expressions, line endings and comments an
   }
 });
 
+test('Harness upgrades the v2 managed host without changing unrelated settings',()=>{
+ const current=harnessPatch('# user settings\r\n- id: theme\r\n');
+ assert.equal(harnessPatch(current.replace('host-v3.mjs','host-v2.mjs')),current);
+});
+
+test('Harness history binding accepts the root entry and rejects another account marker',async t=>{
+ const {project,root}=fixture(t),{accountRoot,workspace,enabled,info}=project();
+ write(join(accountRoot,'.agentsync','project.json'),{manifest:{projectId:'p',accountId:'u'},agentEntry:'project-root',agentDirectory:workspace});
+ write(join(workspace,'.agentsync','agent-entry.json'),{projectId:'p',accountId:'u',workspace});
+ write(enabled,{...info,agentDirectory:workspace});
+ const {directory,revision}=configureHarness(accountRoot),{binding}=await import(pathToFileURL(join(root,'host-v3.mjs')));
+ assert.equal(binding(directory)?.revision,revision);assert.equal(binding(directory).mcpDirectory,directory);
+ write(join(workspace,'.agentsync','agent-entry.json'),{projectId:'p',accountId:'bob',workspace});
+ assert.equal(binding(directory),undefined);
+});
+
 test('Harness preserves conflicting patches and unrelated plugin directories',t=>{
   const {project,patch,root}=fixture(t),{accountRoot}=project();
   for(const original of ['config: {}','- id: other\n---\n- id: second','- insert:\n    - id: agentsync-studio-dsh']){
@@ -84,7 +100,7 @@ test('Harness opens the workspace but uses the packaged MCP from the private acc
   const first=configureHarness(accountRoot);
   assert.deepEqual(configureHarness(accountRoot),first);
   assert.equal(first.directory,realpathSync.native(workspace));
-  const {binding}=await import(pathToFileURL(join(root,'host-v2.mjs')));
+  const {binding}=await import(pathToFileURL(join(root,'host-v3.mjs')));
   assert.equal(binding(first.directory).accountRoot,accountRoot);
   assert.equal(binding(first.directory).mcpDirectory,accountRoot);
   assert.equal(binding(accountRoot),undefined);
@@ -93,7 +109,7 @@ test('Harness opens the workspace but uses the packaged MCP from the private acc
   assert.equal(backups.length,1);
   assert.equal(read(join(profile,backups[0])),original);
   for(const name of ['package.json','host.mjs','client.js']){
-    assert.equal(read(join(root,name==='host.mjs'?'host-v2.mjs':name)),read(new URL('../lib/dsh/'+name,import.meta.url)));
+    assert.equal(read(join(root,name==='host.mjs'?'host-v3.mjs':name)),read(new URL('../lib/dsh/'+name,import.meta.url)));
   }
   const all=records();
   assert.equal(all.length,1);
@@ -111,14 +127,14 @@ test('Harness opens the workspace but uses the packaged MCP from the private acc
 test('an existing Harness profile migrates only its managed block and retires the account shortcut',async t=>{
   const {project,root,patch,profile}=fixture(t),{accountRoot,workspace}=project();
   const {directory}=configureHarness(accountRoot);
-  const before=harnessPatch('# my settings\n').replace('host-v2.mjs','host.mjs');
+  const before=harnessPatch('# my settings\n').replace('host-v3.mjs','host.mjs');
   write(patch,before);
   const record=dir=>join(root,createHash('sha256').update(realpathSync.native(dir).toLowerCase()).digest('hex')+'.json');
   write(record(accountRoot),{...json(record(workspace)),directory:realpathSync.native(accountRoot)});
   configureHarness(accountRoot);
-  assert.equal(read(patch),before.replace('host.mjs','host-v2.mjs'));
+  assert.equal(read(patch),before.replace('host.mjs','host-v3.mjs'));
   assert.ok(readdirSync(profile).some(name=>name.endsWith('.bak')&&read(join(profile,name))===before));
-  const {binding}=await import(pathToFileURL(join(root,'host-v2.mjs')));
+  const {binding}=await import(pathToFileURL(join(root,'host-v3.mjs')));
   assert.equal(binding(directory).projectId,'p');
   assert.equal(binding(realpathSync.native(accountRoot)),undefined);
   assert.throws(()=>configureHarness(project('p','bob').accountRoot),/其他项目或账号|多个账号/);
@@ -164,7 +180,7 @@ test('a mapped project opens the main directory and another project or account c
   const first=project('p','alice',true);
   const {directory}=configureHarness(first.accountRoot);
   assert.equal(directory,realpathSync.native(first.agentDirectory));
-  const {binding}=await import(pathToFileURL(join(root,'host-v2.mjs')));
+  const {binding}=await import(pathToFileURL(join(root,'host-v3.mjs')));
   assert.equal(binding(directory).mcpDirectory,directory);
   const initial=records();
   for(const [projectId,accountId] of [['p','bob'],['q','alice']]){

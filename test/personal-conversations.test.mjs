@@ -53,6 +53,10 @@ test('HTTP personal library and local MCP work with no task, persist after resta
  assert.equal((await api('conversations')).total,1);assert.doesNotMatch(JSON.stringify(await api('state')),/正在检查|历史执行结果/);const exported=await api('conversations/'+saved.conversationId+'/export');assert.equal(exported.format,'agentsync-conversation');
  const {id:projectId}=await api('projects',{code:'MYCHAT',name:'Project',description:'No task',rules:'Rules'});mkdirSync(join(temp.path,'.agentsync'));writeFileSync(join(temp.path,'.agentsync','project.json'),JSON.stringify({projectId}));mkdirSync(join(temp.path,'accounts','u-admin'),{recursive:true});
  local=createLocalMcp({origin,token,accountId:'u-admin'},temp.path);async function call(name,args){const {body:{result}}=await local({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}});assert.equal(result.isError,undefined,result.content?.[0]?.text);return result.structuredContent;}
+ assert.equal((await api('conversations/group',{conversationIds:[saved.conversationId],groupProjectId:projectId})).updated,1);
+ assert.equal((await call('list_my_conversations',{})).conversations[0].groupProject.id,projectId);
+ await call('set_my_conversation_project',{conversationIds:[saved.conversationId],groupProjectId:null});assert.equal((await api('conversations/'+saved.conversationId)).groupProject,null);
+ await call('set_my_conversation_project',{conversationIds:[saved.conversationId],groupProjectId:projectId});
  const source=join(temp.path,'another-project.jsonl');writeFileSync(source,jsonl(records));const synced=await call('sync_my_conversation',{sourcePath:source,format:'codex',watch:true});assert.equal(synced.uploaded,true);assert.equal(synced.count,5);
  appendFileSync(source,jsonl([{type:'response_item',payload:{type:'message',role:'assistant',channel:'commentary',content:[{type:'output_text',text:'新增过程'}]}}]));const retry=await call('sync_my_conversation',{conversationId:synced.conversationId,watch:false});assert.equal(retry.count,6);
  const result=await call('import_my_conversation',{conversationId:saved.conversationId,target:'自定义'});assert.equal(result.mode,'package');assert.doesNotMatch(result.handoff,/resume_task/);
@@ -60,6 +64,7 @@ test('HTTP personal library and local MCP work with no task, persist after resta
  const {id:bobId}=await api('admin/accounts',{username:'reader',name:'Reader',password,accountType:'member'});await api('login',{username:'reader',password});assert.equal((await api('conversations')).total,0);const denied=await fetch(origin+'/api/conversations/'+saved.conversationId,{headers:{cookie}});assert.equal(denied.status,404);
  await api('conversations/new-copy',{ownerId:'u-admin',agent:'generic',title:'Mine',offset:0,messages:[{id:'one',role:'user',kind:'message',content:'belongs to reader'}]});assert.equal((await api('conversations')).conversations[0].ownerId,bobId);
  await local.close();local=null;await app.close();await start();await api('login',{username:'admin',password});assert.equal((await api('conversations')).total,2);assert.equal((await api('conversations/'+synced.conversationId)).total,6);
+ assert.equal((await api('conversations/'+saved.conversationId)).groupProject.id,projectId);
  const deleted=await fetch(origin+'/api/conversations/'+saved.conversationId,{method:'DELETE',headers:{cookie,'Content-Type':'application/json'},body:JSON.stringify({confirm:saved.conversationId})});assert.equal(deleted.status,200);assert.equal((await api('conversations')).total,1);
  const gone=await fetch(origin+'/api/conversations/'+saved.conversationId+'/export',{headers:{cookie}});assert.equal(gone.status,404);
 });
@@ -106,7 +111,7 @@ test('personal UI renders process literally, restores without a checkout and req
   return {conversations:[{id:'session',title:'<script>source</script>',agent:'Codex',count:1}],nextOffset:null};
  },desktopCall:async()=>({path:'D:/new-computer/work'}),desktopRpc:async(action,input)=>{restored={action,input};return {message:'Restored',directory:input.directory,recoveryFile:'recovery.json',handoff:'Check current work'};}};
  runInNewContext(readFileSync(new URL('../public/personal-conversations.js',import.meta.url),'utf8'),page);await page.loadPersonalConversations(root);
- const row=root.children.find(item=>item.tag==='article');assert.match(row.children[0].textContent,/<script>/);assert.equal(row.children.find(item=>item.tag==='a').href,'/api/conversations/session/export');
+ const row=root.children.find(item=>item.tag==='section').children.find(item=>item.tag==='article');assert.match(row.children[0].textContent,/<script>/);assert.equal(row.children.find(item=>item.tag==='a').href,'/api/conversations/session/export');
  await row.children.find(item=>item.textContent==='查看对话与过程').click();const record=root.children.find(item=>item.tag==='article');assert.match(record.children[0].textContent,/过程说明/);assert.equal(record.children[1].textContent,'<img src=x onerror=alert(1)>');
  await row.children.find(item=>item.textContent==='恢复到 Agent').click();const selects=root.children.filter(item=>item.tag==='select');assert.equal(selects[0].children.length,6);
  await root.children.find(item=>item.textContent==='选择其他工作目录').click();await root.children.find(item=>item.textContent==='开始恢复').click();assert.equal(restored.action,'import-personal-conversation');assert.equal(restored.input.directory,'D:/new-computer/work');assert.equal(restored.input.conversationId,'session');assert.equal(restored.input.taskId,undefined);

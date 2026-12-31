@@ -862,6 +862,15 @@ td .mono {
   font-size:13px;
   margin-bottom:12px
 }
+.conversation-project-group{margin-top:22px;border:1px solid var(--line);border-radius:12px;background:var(--panel,#fff);padding:18px}
+.conversation-project-group>h3{margin:0 0 14px;overflow-wrap:anywhere}
+.conversation-project-group>.actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:16px}
+.conversation-project-group>.actions label{display:flex;align-items:center;gap:7px;white-space:nowrap;margin:0}
+.conversation-project-group>.actions select{width:auto;max-width:100%;min-width:160px}
+.conversation-project-group input[type=checkbox]{width:17px;height:17px;flex:none;cursor:pointer}
+.conversation-project-group>.report{position:relative;padding-left:48px;background:var(--bg,#f8faff)}
+.conversation-project-group>.report>input[type=checkbox]{position:absolute;left:17px;top:18px;margin:0}
+.conversation-project-group>.report:last-child{margin-bottom:0}
 .report .markdown {
   border:0;
   background:#f7f9fd

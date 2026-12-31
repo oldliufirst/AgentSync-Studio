@@ -8,6 +8,7 @@ import {once} from 'node:events';
 import {createApp} from '../server.mjs';
 import {DesktopSession} from '../lib/desktop-onboarding.mjs';
 import {desktopConversationBrowser} from '../lib/desktop-conversation-browser.mjs';
+import {nativeDesktopActions} from '../lib/native-desktop.mjs';
 import {createAgentConversationSources} from '../lib/agent-conversation-sources.mjs';
 import {workspaceEndpoints,panelUri} from '../lib/mcp-workspace.mjs';
 
@@ -30,13 +31,18 @@ test('desktop selection reads only titles and uploads selected personal or owned
  await assert.rejects(browser['upload-local-conversation']({checkoutId,selectionId:'invented',destination:'personal'}),/重新列出/);assert.equal(reads,0);
  const input={checkoutId,selectionId:list.conversations[1].selectionId,destination:'personal',taskId:'ignored'};
  const saved=await browser['upload-local-conversation'](input);assert.equal(saved.uploaded,true);assert.equal(saved.count,2);assert.equal(saved.taskId,undefined);
+ assert.equal((await session.request('/api/conversations/'+saved.conversationId)).body.groupProject.id,projectId);
  const messages=(await session.request('/api/conversations/'+saved.conversationId)).body.messages;assert.equal(messages[0].content,'Exact '+second);assert.equal(messages[1].kind,'tool_result');assert.equal((await session.request('/api/conversations')).body.total,1);
  assert.equal((await browser['upload-local-conversation'](input)).duplicate,true);
+ const actions=nativeDesktopActions(session),restoreInput={checkoutId,conversationId:saved.conversationId,target:'自定义'};
+ const restored=await actions['import-personal-conversation'](restoreInput);assert.equal(restored.mode,'package');assert.equal(restored.directory,realpathSync.native(session.connected.agentDirectory));
+ const request=session.request.bind(session),stale=t.mock.method(session,'request',async(...args)=>{const response=await request(...args);if(args[0]==='/api/state?scope=joined')response.body.checkouts=[];return response;});
+ await assert.rejects(actions['import-personal-conversation'](restoreInput),/仍有效/);stale.mock.restore();
  const taskSaved=await browser['upload-local-conversation']({...input,destination:'task',taskId});assert.equal(taskSaved.taskId,taskId);assert.equal((await session.request('/api/projects/'+projectId+'/tasks/'+taskId+'/conversations')).body.total,1);
  await assert.rejects(browser['upload-local-conversation']({...input,destination:'task',taskId:'other-task'}),/本人负责/);
  const all=await browser['list-local-conversations']({checkoutId,agent:'Codex',includeOtherProjects:true});assert.equal(all.conversations.length,3);
  await assert.rejects(browser['upload-local-conversation']({checkoutId,selectionId:all.conversations[2].selectionId,destination:'task',taskId}),/其他项目/);
- await browser['upload-local-conversation']({checkoutId,selectionId:all.conversations[2].selectionId,destination:'personal'});assert.equal((await session.request('/api/conversations')).body.total,2);
+ const foreignSaved=await browser['upload-local-conversation']({checkoutId,selectionId:all.conversations[2].selectionId,destination:'personal'});assert.equal((await session.request('/api/conversations')).body.total,2);assert.equal((await session.request('/api/conversations/'+foreignSaved.conversationId)).body.groupProject,null);
  await session.request('/api/conversations/'+saved.conversationId,'DELETE',{confirm:saved.conversationId});await assert.rejects(browser['upload-local-conversation'](input),/conversation_deleted/);assert.equal((await session.request('/api/conversations')).body.total,1);
  const memberId=(await session.request('/api/admin/accounts','POST',{username:'member',name:'Other account',password,accountType:'member'})).body.id;
  await session.request('/api/projects/'+projectId+'/members','POST',{userId:memberId,roleIds:['dev']});
